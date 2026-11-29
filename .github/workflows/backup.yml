@@ -29,6 +29,12 @@ jobs:
         run: npm ci
       - name: Record PostgreSQL client version
         run: pg_dump --version
+      - name: Install age (official release binary)
+        run: |
+          mkdir -p "$RUNNER_TEMP/age"
+          curl -fsSL https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz \
+            | tar -xz -C "$RUNNER_TEMP/age" --strip-components=1
+          "$RUNNER_TEMP/age/age" --version
       - name: Fail closed if the PostgreSQL secret is missing
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -37,16 +43,29 @@ jobs:
             echo "::error::DATABASE_URL is not configured. Refusing to fall back to SQLite. Add a PostgreSQL DATABASE_URL secret to this repository."
             exit 1
           fi
-      - name: Back up PostgreSQL and verify the dump
+      - name: Fail closed if the age recipient is missing
+        env:
+          BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+        run: |
+          if [ -z "${BACKUP_AGE_RECIPIENT}" ]; then
+            echo "::error::BACKUP_AGE_RECIPIENT repository variable is required. Add the public age recipient; never add the private identity."
+            exit 1
+          fi
+      - name: Back up PostgreSQL, encrypt, and verify the dump
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DATABASE_SSL: "true"
-        run: node scripts/backup-db.mjs --out ./backups
-      - name: Upload backup and manifest
+          BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+        run: |
+          node scripts/backup-db.mjs --out ./backups
+          AGE_BIN="$RUNNER_TEMP/age/age" node scripts/backup-encrypt-cli.mjs --out ./backups
+      - name: Upload encrypted backup only
         uses: actions/upload-artifact@v4
         with:
           name: jobpilot-db-backup-${{ github.run_id }}
-          path: ./backups/**
+          path: |
+            ./backups/*.age
+            ./backups/*.age.sha256
           retention-days: 30
           if-no-files-found: error
           compression-level: 9

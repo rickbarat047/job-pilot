@@ -117,3 +117,26 @@ GitHub Actions run `45650808073` (commit `ddd0d6c`):
 - Removed DSN shell interpolation from `pg_dump`.
 - Added integrity checks, manifests, non-zero exits, retention and isolated
   restore verification.
+
+## JP-029 — Encrypted production backups (public repository)
+
+The GitHub repository is public, so raw database dumps must never be uploaded as
+artifacts. `.github/workflows/backup.yml` now fails closed unless the repository
+variable `BACKUP_AGE_RECIPIENT` is set to a valid `age1...` public recipient.
+
+`scripts/backup-db.mjs` creates a pg_dump custom-format `.dump` and manifest as
+before. `scripts/backup-encrypt-cli.mjs` then:
+
+1. packages the dump and manifest with `tar -czf`;
+2. encrypts the bundle with `age -r "$BACKUP_AGE_RECIPIENT" -o <bundle>.age`;
+3. writes and verifies a `.age.sha256` checksum using portable Node crypto;
+4. deletes all plaintext files (`.dump`, manifest, `.tar.gz`) on success **and**
+   on failure;
+5. refuses to exit successfully unless the output directory contains only
+   `*.age` and `*.age.sha256`.
+
+The workflow uploads only those two encrypted files. The operator's private age
+identity is never stored in the repository, workflow, artifacts or logs. An
+offline restore procedure is documented in `docs/RLS_0005_OPERATOR_RUNBOOK.md`.
+Production backups remain disabled until `DATABASE_URL` and
+`BACKUP_AGE_RECIPIENT` are configured by an authorized operator.
