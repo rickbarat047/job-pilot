@@ -68,3 +68,11 @@ scripts/windows/*.env.*
 !scripts/windows/worker.env.example
 scripts/windows/logs/
 
+# database backups (plaintext and encrypted artifacts must never be committed)
+backups/
+*.dump
+*.dump.*
+*.age
+*.age.sha256
+*.manifest.json
+

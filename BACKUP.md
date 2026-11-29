@@ -19,6 +19,9 @@ invalid `DATABASE_URL` fails the job with a non-zero exit code.
 - `.github/workflows/backup.yml` — weekly production backup job that fails closed
   when the `DATABASE_URL` secret is missing, plus a separate job that proves a real
   PostgreSQL backup and isolated restore using a disposable Postgres service.
+- `.github/workflows/backup-encryption-check.yml` - pull-request-only check that
+  exercises the real encryption CLI with synthetic data and a disposable age
+  identity. It never uses production secrets or uploads artifacts.
 
 Credentials are never printed or written to a manifest. GitHub artifact storage
 is the primary retention mechanism (30 days by default); local pruning is opt-in
@@ -161,3 +164,59 @@ identity is never stored in the repository, workflow, artifacts or logs. An
 offline restore procedure is documented in `docs/RLS_0005_OPERATOR_RUNBOOK.md`.
 Production backups remain disabled until `DATABASE_URL` and
 `BACKUP_AGE_RECIPIENT` are configured by an authorized operator.
+
+## JP-032 - Pinned age release, PR encryption check, and upload guards
+
+### Pinned age release and checksum verification
+
+Both backup workflows download the **official** `age` release instead of piping an unverified archive into `tar`:
+
+- Asset: `age-v1.3.2-linux-amd64.tar.gz` (age **v1.3.2**, linux/amd64).
+- Pinned SHA-256: `cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10`.
+
+Procedure used in `.github/workflows/backup.yml` and `.github/workflows/backup-encryption-check.yml`:
+
+1. `curl -fLsS --retry 3 --retry-delay 2 -o "$RUNNER_TEMP/age-v1.3.2-linux-amd64.tar.gz" <release URL>` - download to a file, never `curl | tar`.
+2. Write `<checksum>  <absolute archive path>` to a `.sha256` file in `$RUNNER_TEMP`.
+3. Run `sha256sum -c <checksum file>`. A mismatch exits non-zero **before** extraction and before any binary is executed.
+4. Only after a match: `tar -xz -C "$RUNNER_TEMP/age" --strip-components=1 -f <archive>`.
+5. Delete the downloaded archive and its checksum file after install, then run `age --version`.
+
+The checksum is pinned in workflow source, so a changed release asset fails the job. No production secret is passed on a command line: `DATABASE_URL` is supplied through `PG*` environment variables by the backup scripts, and `BACKUP_AGE_RECIPIENT` holds only a public `age1...` recipient.
+
+### Encryption CLI: cleanup and failure behaviour
+
+`scripts/backup-encrypt-cli.mjs` (with helpers in `scripts/backup-encryption.mjs`) packages the `.dump` plus manifest using `tar -czf`, encrypts with `age -r <public recipient>`, writes `<bundle>.age` and `<bundle>.age.sha256`, verifies the checksum with Node crypto, then:
+
+- **On success:** deletes the plaintext `.dump`, `.dump.manifest.json` and intermediate `.tar.gz`, and refuses to exit successfully unless the output directory contains only `*.age` and `*.age.sha256`.
+- **On failure after the backup pair has been located** (tar, age or checksum failure): deletes the plaintext files plus any partial `.age`/`.sha256`, logs a non-sensitive error and exits 1.
+- **On a validation failure before the pair is located** (for example a missing or malformed `BACKUP_AGE_RECIPIENT`): exits 1 without deleting unrelated files. Upload is still prevented because the step fails and the artifact step is gated on `success()`.
+
+Cleanup is best-effort ordinary file deletion (`rmSync(..., { force: true })`), **not** cryptographic erasure. It cannot survive a forced runner termination, machine destruction, or a crash before cleanup runs: plaintext could remain on ephemeral storage. Never rely on cleanup as the only confidentiality control. The upload allow-list (`.age` and `.age.sha256` only) plus the explicit plaintext guard are the controls that keep dumps out of public artifacts.
+
+The production workflow adds a final plaintext guard immediately before `actions/upload-artifact`: any non-`.age`/`.age.sha256` file in `./backups` fails the job. The upload step itself uses `if: success()`, `if-no-files-found: error`, `retention-days: 30`, and uploads only `./backups/*.age` and `./backups/*.age.sha256`. There is deliberately **no `pull_request` trigger** on the production backup workflow.
+
+### Synthetic pull-request encryption check
+
+`.github/workflows/backup-encryption-check.yml` runs on `pull_request` only when backup encryption or workflow files change: `.github/workflows/backup.yml`, this check itself, `scripts/backup-encrypt-cli.mjs`, `scripts/backup-encryption.mjs`, the backup-encryption tests, or `BACKUP.md`. It runs on Ubuntu hosted runners with `permissions: contents: read` and references no production secrets or variables.
+
+The job:
+
+1. Downloads and verifies the same pinned age asset and checksum.
+2. Generates a disposable `age` identity with `age-keygen` **in `$RUNNER_TEMP` only**, exports only its public `age1...` recipient, and never uploads or logs the private identity.
+3. Writes a synthetic `.dump` and manifest (no production data), runs the real `scripts/backup-encrypt-cli.mjs`, confirms the `.age` and `.age.sha256` files, checks the checksum with `sha256sum -c`, and asserts only the two encrypted files remain.
+4. Decrypts with the disposable identity, lists the tar contents, extracts them and `cmp`s both recovered files against the synthetic originals.
+5. Exercises two negative cases: a missing recipient (fails closed, no encrypted artifact) and an invalid recipient (encryption fails, no files left behind).
+6. Deletes every temporary file in an `if: always()` cleanup step.
+
+There is no `upload-artifact` step in this workflow, so the private identity, synthetic plaintext and decrypted archive are never published as artifacts.
+
+### Operator offline restore requirements
+
+The private age identity is held **offline only** by an authorized operator. It is never stored in the repository, workflows, artifacts, logs or runner environment. To restore:
+
+1. Download only `jobpilot-backup-*.tar.gz.age` and its `.age.sha256` from the GitHub artifact.
+2. On an operator-owned machine, verify with `sha256sum -c <file>.age.sha256` (or Node `crypto`) before decrypting.
+3. Decrypt with the offline identity: `age -d -i <offline-identity-file> -o <bundle>.tar.gz <encrypted-file>`, then inspect the archive with `tar -tzf` before extracting.
+4. Restore into an **empty, disposable** PostgreSQL database (never production): `pg_restore --exit-on-error --no-owner --no-acl --dbname <disposable-database> <dump>`. Use a server at least as new as the `pg_dump` client; see `docs/RLS_0005_OPERATOR_RUNBOOK.md`.
+5. Keep the decrypted bundle and identity offline and delete local copies once verification is complete.

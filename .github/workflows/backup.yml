@@ -29,12 +29,28 @@ jobs:
         run: npm ci
       - name: Record PostgreSQL client version
         run: pg_dump --version
-      - name: Install age (official release binary)
+      - name: Install age (pinned, checksum-verified official release)
         run: |
-          mkdir -p "$RUNNER_TEMP/age"
-          curl -fsSL https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz \
-            | tar -xz -C "$RUNNER_TEMP/age" --strip-components=1
-          "$RUNNER_TEMP/age/age" --version
+          set -euo pipefail
+          AGE_VERSION="1.3.2"
+          AGE_ASSET="age-v1.3.2-linux-amd64.tar.gz"
+          AGE_SHA256="cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10"
+          AGE_DIR="$RUNNER_TEMP/age"
+          AGE_ARCHIVE="$RUNNER_TEMP/$AGE_ASSET"
+          AGE_CHECKSUM="$AGE_ARCHIVE.sha256"
+          mkdir -p "$AGE_DIR"
+          # Download to a file; never pipe an unverified archive into tar.
+          curl -fLsS --retry 3 --retry-delay 2 -o "$AGE_ARCHIVE" \
+            "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/${AGE_ASSET}"
+          printf '%s  %s\n' "$AGE_SHA256" "$AGE_ARCHIVE" > "$AGE_CHECKSUM"
+          if ! sha256sum -c "$AGE_CHECKSUM"; then
+            echo "::error::age release checksum mismatch. Refusing to extract or execute the archive."
+            exit 1
+          fi
+          # Extraction and execution happen only after the pinned hash matches.
+          tar -xz -C "$AGE_DIR" --strip-components=1 -f "$AGE_ARCHIVE"
+          rm -f "$AGE_ARCHIVE" "$AGE_CHECKSUM"
+          "$AGE_DIR/age" --version
       - name: Fail closed if the PostgreSQL secret is missing
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -69,7 +85,19 @@ jobs:
         run: |
           node scripts/backup-db.mjs --out ./backups
           AGE_BIN="$RUNNER_TEMP/age/age" node scripts/backup-encrypt-cli.mjs --out ./backups
+      - name: Refuse any plaintext artifact before upload
+        if: ${{ success() }}
+        run: |
+          set -euo pipefail
+          UNEXPECTED="$(find ./backups -type f ! -name '*.age' ! -name '*.age.sha256' -print -quit)"
+          if [ -n "$UNEXPECTED" ]; then
+            echo "::error::Refusing upload: a plaintext or unexpected file is present in ./backups."
+            exit 1
+          fi
+          find ./backups -maxdepth 1 -type f -printf '%f\n' | sort
+
       - name: Upload encrypted backup only
+        if: ${{ success() }}
         uses: actions/upload-artifact@v4
         with:
           name: jobpilot-db-backup-${{ github.run_id }}

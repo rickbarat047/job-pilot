@@ -1,0 +1,190 @@
+name: Backup encryption check
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/backup.yml"
+      - ".github/workflows/backup-encryption-check.yml"
+      - "scripts/backup-encrypt-cli.mjs"
+      - "scripts/backup-encryption.mjs"
+      - "src/lib/backup-encryption.test.ts"
+      - "src/lib/backup-encryption-live.test.ts"
+      - "BACKUP.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-encryption-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  encryption-check:
+    name: Synthetic age encrypt/decrypt check (no production secrets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AGE_VERSION: "1.3.2"
+      AGE_ASSET: "age-v1.3.2-linux-amd64.tar.gz"
+      AGE_SHA256: "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10"
+      AGE_DIR: ${{ runner.temp }}/age
+      AGE_ARCHIVE: ${{ runner.temp }}/age-v1.3.2-linux-amd64.tar.gz
+      AGE_CHECKSUM: ${{ runner.temp }}/age-v1.3.2-linux-amd64.tar.gz.sha256
+      AGE_KEY: ${{ runner.temp }}/backup-pr-test-identity.txt
+      RECIPIENT_FILE: ${{ runner.temp }}/backup-pr-test-recipient.txt
+      ORIG_DIR: ${{ runner.temp }}/backup-pr-originals
+      PR_OUT: ${{ runner.temp }}/backup-pr-check
+      MISSING_RECIPIENT_OUT: ${{ runner.temp }}/backup-pr-missing-recipient
+      ENCRYPT_FAILURE_OUT: ${{ runner.temp }}/backup-pr-encrypt-failure
+      RECOVER_DIR: ${{ runner.temp }}/backup-pr-recovered
+      DECRYPTED: ${{ runner.temp }}/backup-pr-decrypted.tar.gz
+      LOG_DIR: ${{ runner.temp }}/backup-pr-logs
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned age (checksum verified before extraction or execution)
+        run: |
+          set -euo pipefail
+          mkdir -p "$AGE_DIR"
+          curl -fLsS --retry 3 --retry-delay 2 -o "$AGE_ARCHIVE" \
+            "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/${AGE_ASSET}"
+          printf '%s  %s\n' "$AGE_SHA256" "$AGE_ARCHIVE" > "$AGE_CHECKSUM"
+          if ! sha256sum -c "$AGE_CHECKSUM"; then
+            echo "::error::pinned age checksum mismatch; refusing to extract or execute"
+            exit 1
+          fi
+          tar -xz -C "$AGE_DIR" --strip-components=1 -f "$AGE_ARCHIVE"
+          rm -f "$AGE_ARCHIVE" "$AGE_CHECKSUM"
+          "$AGE_DIR/age" --version
+
+      - name: Create a disposable test-only age identity (never uploaded or logged)
+        run: |
+          set -euo pipefail
+          # The private identity lives only in $RUNNER_TEMP for this job.
+          rm -f "$AGE_KEY"
+          "$AGE_DIR/age-keygen" -o "$AGE_KEY" >/dev/null 2>&1
+          test -s "$AGE_KEY"
+          chmod 600 "$AGE_KEY"
+          RECIPIENT="$("$AGE_DIR/age-keygen" -y "$AGE_KEY")"
+          case "$RECIPIENT" in
+            age1*) ;;
+            *) echo "::error::age-keygen did not produce an age1 public recipient"; exit 1 ;;
+          esac
+          # Only the PUBLIC recipient is exported; the identity is never exported.
+          printf 'BACKUP_PR_RECIPIENT=%s\n' "$RECIPIENT" > "$RECIPIENT_FILE"
+          cat "$RECIPIENT_FILE" >> "$GITHUB_ENV"
+
+      - name: Create synthetic dump and manifest (no production data)
+        run: |
+          set -euo pipefail
+          mkdir -p "$ORIG_DIR" "$PR_OUT" "$LOG_DIR"
+          printf 'SYNTHETIC backup payload - not production data\n' > "$ORIG_DIR/jobpilot-backup-synthetic-pr.dump"
+          cat > "$ORIG_DIR/jobpilot-backup-synthetic-pr.dump.manifest.json" <<'JSON'
+          {
+            "schemaVersion": 1,
+            "tool": "jobpilot-backup-synthetic-pr",
+            "database": "synthetic",
+            "filename": "jobpilot-backup-synthetic-pr.dump",
+            "verified": true,
+            "sourceCounts": { "users": 1 }
+          }
+          JSON
+          cp "$ORIG_DIR/jobpilot-backup-synthetic-pr.dump" "$PR_OUT/"
+          cp "$ORIG_DIR/jobpilot-backup-synthetic-pr.dump.manifest.json" "$PR_OUT/"
+
+      - name: Encrypt synthetic pair with the real backup CLI
+        run: |
+          set -euo pipefail
+          BACKUP_AGE_RECIPIENT="$BACKUP_PR_RECIPIENT" \
+            AGE_BIN="$AGE_DIR/age" \
+            node scripts/backup-encrypt-cli.mjs --out "$PR_OUT" --age-bin "$AGE_DIR/age"
+
+      - name: Verify encrypted artifacts and upload surface
+        run: |
+          set -euo pipefail
+          AGE_FILE="$PR_OUT/jobpilot-backup-synthetic-pr.tar.gz.age"
+          CHECKSUM_FILE="$AGE_FILE.sha256"
+          test -s "$AGE_FILE"
+          test -s "$CHECKSUM_FILE"
+          ( cd "$PR_OUT" && sha256sum -c "$(basename "$CHECKSUM_FILE")" )
+          UNEXPECTED="$(find "$PR_OUT" -type f ! -name '*.age' ! -name '*.age.sha256' -print -quit)"
+          if [ -n "$UNEXPECTED" ]; then
+            echo "::error::plaintext artifact remains in the encrypted output directory"
+            exit 1
+          fi
+          test "$(find "$PR_OUT" -maxdepth 1 -type f | wc -l)" -eq 2
+
+      - name: Decrypt with the disposable identity and compare recovered files
+        run: |
+          set -euo pipefail
+          AGE_FILE="$PR_OUT/jobpilot-backup-synthetic-pr.tar.gz.age"
+          "$AGE_DIR/age" -d -i "$AGE_KEY" -o "$DECRYPTED" "$AGE_FILE"
+          mkdir -p "$RECOVER_DIR"
+          echo "Recovered tar contents:"
+          tar -tzf "$DECRYPTED"
+          test "$(tar -tzf "$DECRYPTED" | wc -l)" -eq 2
+          tar -xzf "$DECRYPTED" -C "$RECOVER_DIR"
+          cmp "$RECOVER_DIR/jobpilot-backup-synthetic-pr.dump" \
+              "$ORIG_DIR/jobpilot-backup-synthetic-pr.dump"
+          cmp "$RECOVER_DIR/jobpilot-backup-synthetic-pr.dump.manifest.json" \
+              "$ORIG_DIR/jobpilot-backup-synthetic-pr.dump.manifest.json"
+
+      - name: Negative case - missing recipient fails closed
+        run: |
+          set -euo pipefail
+          mkdir -p "$MISSING_RECIPIENT_OUT" "$LOG_DIR"
+          cp "$ORIG_DIR/jobpilot-backup-synthetic-pr.dump" "$MISSING_RECIPIENT_OUT/"
+          cp "$ORIG_DIR/jobpilot-backup-synthetic-pr.dump.manifest.json" "$MISSING_RECIPIENT_OUT/"
+          set +e
+          env -u BACKUP_AGE_RECIPIENT -u BACKUP_PR_RECIPIENT \
+            AGE_BIN="$AGE_DIR/age" \
+            node scripts/backup-encrypt-cli.mjs --out "$MISSING_RECIPIENT_OUT" --age-bin "$AGE_DIR/age" \
+            > "$LOG_DIR/missing-recipient.log" 2>&1
+          STATUS=$?
+          set -e
+          if [ "$STATUS" -eq 0 ]; then
+            echo "::error::missing recipient must fail closed"
+            exit 1
+          fi
+          if [ -n "$(find "$MISSING_RECIPIENT_OUT" -type f \( -name '*.age' -o -name '*.age.sha256' \) -print -quit)" ]; then
+            echo "::error::encrypted artifact was created without a recipient"
+            exit 1
+          fi
+          cat "$LOG_DIR/missing-recipient.log"
+
+      - name: Negative case - encryption failure leaves no artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p "$ENCRYPT_FAILURE_OUT" "$LOG_DIR"
+          cp "$ORIG_DIR/jobpilot-backup-synthetic-pr.dump" "$ENCRYPT_FAILURE_OUT/"
+          cp "$ORIG_DIR/jobpilot-backup-synthetic-pr.dump.manifest.json" "$ENCRYPT_FAILURE_OUT/"
+          set +e
+          BACKUP_AGE_RECIPIENT="age1invalidrecipientfortest" \
+            AGE_BIN="$AGE_DIR/age" \
+            node scripts/backup-encrypt-cli.mjs --out "$ENCRYPT_FAILURE_OUT" --age-bin "$AGE_DIR/age" \
+            > "$LOG_DIR/encryption-failure.log" 2>&1
+          STATUS=$?
+          set -e
+          if [ "$STATUS" -eq 0 ]; then
+            echo "::error::invalid recipient must fail the encryption step"
+            exit 1
+          fi
+          if [ -n "$(find "$ENCRYPT_FAILURE_OUT" -type f -print -quit)" ]; then
+            echo "::error::encryption failure left plaintext or encrypted artifacts behind"
+            exit 1
+          fi
+          cat "$LOG_DIR/encryption-failure.log"
+
+      - name: Remove all disposable test data
+        if: always()
+        run: |
+          rm -rf "$AGE_DIR" \
+                 "$AGE_KEY" \
+                 "$RECIPIENT_FILE" \
+                 "$ORIG_DIR" \
+                 "$PR_OUT" \
+                 "$MISSING_RECIPIENT_OUT" \
+                 "$ENCRYPT_FAILURE_OUT" \
+                 "$RECOVER_DIR" \
+                 "$DECRYPTED" \
+                 "$LOG_DIR"
