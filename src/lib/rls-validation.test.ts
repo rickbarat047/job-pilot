@@ -336,7 +336,11 @@ async function runDisposableProbe(rawUrl: string): Promise<ProbeResult> {
       await client.query("ALTER ROLE service_role BYPASSRLS");
     }
 
-    // Reproduce the pre-0005 posture: broad direct grants to the public roles.
+    // CI may already have applied 0005; explicitly reproduce the pre-0005
+    // posture by disabling RLS before granting inside this rolled-back probe.
+    for (const table of TABLES) {
+      await client.query(`ALTER TABLE public.${table} DISABLE ROW LEVEL SECURITY`);
+    }
     for (const table of TABLES) {
       await client.query(`GRANT ALL ON public.${table} TO anon, authenticated`);
       await client.query(`GRANT ALL ON public.${table} TO service_role`);
