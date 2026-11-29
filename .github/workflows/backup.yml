@@ -43,6 +43,14 @@ jobs:
             echo "::error::DATABASE_URL is not configured. Refusing to fall back to SQLite. Add a PostgreSQL DATABASE_URL secret to this repository."
             exit 1
           fi
+      - name: Fail closed if the trusted CA path is missing
+        env:
+          DATABASE_CA_CERT_PATH: ${{ vars.DATABASE_CA_CERT_PATH }}
+        run: |
+          if [ -z "${DATABASE_CA_CERT_PATH}" ]; then
+            echo "::error::DATABASE_CA_CERT_PATH repository variable is required. Set it to the path of the trusted CA bundle provisioned on the runner; never store certificate contents in the repository."
+            exit 1
+          fi
       - name: Fail closed if the age recipient is missing
         env:
           BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
@@ -54,7 +62,9 @@ jobs:
       - name: Back up PostgreSQL, encrypt, and verify the dump
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          NODE_ENV: production
           DATABASE_SSL: "true"
+          DATABASE_CA_CERT_PATH: ${{ vars.DATABASE_CA_CERT_PATH }}
           BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
         run: |
           node scripts/backup-db.mjs --out ./backups

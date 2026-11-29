@@ -1,5 +1,6 @@
 import path from "node:path";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
+import { checkServerIdentity as tlsCheckServerIdentity } from "node:tls";
 import { SCHEMA_SQL } from "./schema";
 
 export type DbProvider = "sqlite" | "postgres";
@@ -44,19 +45,131 @@ function getSqlite() {
   return sqliteDb;
 }
 
+// ── PostgreSQL TLS (production fails closed) ────────────────────────────
+
+/** URL query parameters that influence how node-postgres negotiates SSL. */
+const SSL_URL_PARAMS = [
+  "sslmode",
+  "ssl",
+  "sslrootcert",
+  "sslcert",
+  "sslkey",
+  "sslnegotiation",
+  "uselibpqcompat",
+] as const;
+
+/**
+ * Remove SSL-related parameters from a connection string.
+ *
+ * node-postgres parses `connectionString` and merges the result *over* the
+ * explicit config object, so a URL like `?sslmode=disable` would otherwise
+ * replace a strict `ssl` config with a downgraded one. Stripping these params
+ * makes the explicit config the single source of truth.
+ */
+export function connectionStringWithoutSslMode(connectionString?: string): string | undefined {
+  if (!connectionString) return connectionString;
+  let url: URL;
+  try {
+    url = new URL(connectionString);
+  } catch {
+    return connectionString;
+  }
+  let changed = false;
+  for (const key of SSL_URL_PARAMS) {
+    if (url.searchParams.has(key)) {
+      url.searchParams.delete(key);
+      changed = true;
+    }
+  }
+  return changed ? url.toString() : connectionString;
+}
+
+export interface ProductionTlsConfig {
+  rejectUnauthorized: true;
+  ca: Buffer;
+  checkServerIdentity: typeof tlsCheckServerIdentity;
+}
+
+export type PostgresSslConfig = ProductionTlsConfig | { rejectUnauthorized: false } | false;
+
+/**
+ * Resolve the effective node-postgres TLS settings.
+ *
+ * Production requires a readable CA certificate and always verifies both the
+ * chain and the hostname. Missing/unreadable CA files throw instead of falling
+ * back to `rejectUnauthorized: false`. Local development keeps the historical
+ * behavior (SSL off when DATABASE_SSL=false, otherwise unverified TLS).
+ */
+export function postgresTlsConfig(
+  env: Record<string, string | undefined> = process.env,
+): PostgresSslConfig {
+  if (env.NODE_ENV !== "production") {
+    return env.DATABASE_SSL === "false" ? false : { rejectUnauthorized: false };
+  }
+
+  if (env.DATABASE_SSL === "false") {
+    throw new Error(
+      "DATABASE_SSL=false is not permitted in production; PostgreSQL TLS certificate verification is mandatory.",
+    );
+  }
+
+  const caPath = env.DATABASE_CA_CERT_PATH || env.POSTGRES_CA_CERT_PATH;
+  if (!caPath) {
+    throw new Error(
+      "A CA certificate is required in production: set DATABASE_CA_CERT_PATH (or POSTGRES_CA_CERT_PATH) to a readable CA certificate file.",
+    );
+  }
+
+  let ca: Buffer;
+  try {
+    ca = readFileSync(caPath);
+  } catch {
+    throw new Error(
+      "Unable to read the CA certificate file in production; DATABASE_CA_CERT_PATH (or POSTGRES_CA_CERT_PATH) must reference a readable CA certificate.",
+    );
+  }
+
+  // Node uses this check by default. Setting it explicitly prevents any
+  // connection-string option from replacing it with a no-op hostname check.
+  return {
+    rejectUnauthorized: true,
+    ca,
+    checkServerIdentity: tlsCheckServerIdentity,
+  };
+}
+
+export interface PostgresPoolConfigOptions {
+  connectionString: string | undefined;
+  ssl: PostgresSslConfig;
+  max: number;
+  connectionTimeoutMillis: number;
+  idleTimeoutMillis: number;
+  allowExitOnIdle: boolean;
+}
+
+/** Build the Pool config with an explicit, non-downgradable TLS policy. */
+export function postgresPoolConfig(
+  env: Record<string, string | undefined> = process.env,
+): PostgresPoolConfigOptions {
+  const ssl = postgresTlsConfig(env);
+  return {
+    // Strip sslmode/ssl* first: pg merges the parsed URL over this config, so
+    // leaving them in place would downgrade the explicit `ssl` below.
+    connectionString: connectionStringWithoutSslMode(env.DATABASE_URL || env.POSTGRES_URL),
+    // Declared after connectionString and always explicit: this wins.
+    ssl,
+    max: Number(env.DATABASE_POOL_SIZE || 3),
+    connectionTimeoutMillis: 10000,
+    idleTimeoutMillis: 30000,
+    allowExitOnIdle: true,
+  };
+}
+
 function getPg() {
   if (!pgPool) {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { Pool } = require("pg");
-    const connectionString = process.env.DATABASE_URL || process.env.POSTGRES_URL;
-    pgPool = new Pool({
-      connectionString,
-      ssl: process.env.DATABASE_SSL === "false" ? false : { rejectUnauthorized: false },
-      max: Number(process.env.DATABASE_POOL_SIZE || 3),
-      connectionTimeoutMillis: 10000,
-      idleTimeoutMillis: 30000,
-      allowExitOnIdle: true,
-    });
+    pgPool = new Pool(postgresPoolConfig());
   }
   return pgPool;
 }

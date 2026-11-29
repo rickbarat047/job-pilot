@@ -38,6 +38,25 @@ backups cannot overwrite one another.
 > Operator action required: add a PostgreSQL `DATABASE_URL` secret to the GitHub
 > repository. Until then the production backup job fails closed by design.
 
+### Production TLS (verified)
+
+Production never negotiates an unverified connection. `pg_dump`/`pg_restore` run
+with `PGSSLMODE=verify-full` and `PGSSLROOTCERT` pointing at a trusted CA
+bundle; node-postgres clients use `rejectUnauthorized: true` with the same CA.
+A URL `?sslmode=...` parameter cannot downgrade either path: production accepts
+only `verify-full`, rejects `require`/`prefer`/`disable`/`verify-ca`, and fails
+closed if the CA cannot be read.
+
+Set **`DATABASE_CA_CERT_PATH`** (or `POSTGRES_CA_CERT_PATH`) to the **path** of a
+readable CA certificate file - never the certificate contents. The production
+workflow reads this path from the `DATABASE_CA_CERT_PATH` repository variable
+and fails closed when it is unset, unreadable or empty. No credential, DSN or
+certificate value is written to the repository, workflow, manifest or logs.
+
+Local disposable databases are the deliberate exception: outside production,
+`sslmode=disable` is permitted only for local hosts (`127.0.0.0/8`, `::1`,
+`localhost`), and `DATABASE_SSL=false` keeps the isolated restore job working.
+
 ## Manual backup
 
 ```bash
@@ -54,7 +73,9 @@ Useful environment variables:
 | Variable | Meaning | Default |
 | --- | --- | --- |
 | `DATABASE_URL` / `POSTGRES_URL` | PostgreSQL connection URL (required) | — |
-| `DATABASE_SSL=false` | Disable SSL for local test databases | SSL required |
+| `DATABASE_SSL=false` | Disable SSL for local disposable DBs only (rejected in production) | SSL required |
+| `DATABASE_CA_CERT_PATH` / `POSTGRES_CA_CERT_PATH` | Path to a readable trusted CA bundle (required in production) | — |
+| `NODE_ENV=production` | Enforce verify-full TLS and fail-closed CA validation | — |
 | `BACKUP_DIR` | Output directory when `--out` is omitted | `./backups` |
 | `BACKUP_RETENTION_DAYS` | Local prune window | `30` |
 | `BACKUP_PRUNE=1` | Enable local pruning | disabled |

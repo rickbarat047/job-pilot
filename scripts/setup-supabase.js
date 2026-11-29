@@ -11,10 +11,30 @@ const MIGRATIONS = [
   "0006_worker_dispatch_outbox.sql",
 ];
 
+// Fallback redactor until the shared helper is loaded (it never sees a secret).
+let redact = (text) => String(text ?? "");
+
 async function main() {
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) throw new Error("DATABASE_URL is required");
-  const client = new Client({ connectionString: databaseUrl, ssl: { rejectUnauthorized: false } });
+  // Shared strict TLS helper. Production requires rejectUnauthorized plus an
+  // explicit trusted CA; local disposable databases keep sslmode=disable.
+  const helpers = await import("./backup-lib.mjs");
+  redact = helpers.redactSecrets;
+  const conn = helpers.parseConnectionUrl(databaseUrl);
+  const tls = helpers.buildPgTlsConfig({
+    sslDisabled: process.env.DATABASE_SSL === "false" || conn.sslmode === "disable",
+  });
+  // Pass explicit parts rather than a connectionString so URL query parameters
+  // cannot downgrade TLS after configuration is built.
+  const client = new Client({
+    host: conn.host,
+    port: conn.port,
+    database: conn.database,
+    user: conn.user,
+    password: conn.password,
+    ssl: tls.ssl,
+  });
   await client.connect();
   console.log("Connected to Postgres");
   await client.query("CREATE SCHEMA IF NOT EXISTS public;");
@@ -45,6 +65,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
+  console.error(redact(error instanceof Error ? error.message : String(error), [process.env.DATABASE_URL]));
   process.exit(1);
 });
