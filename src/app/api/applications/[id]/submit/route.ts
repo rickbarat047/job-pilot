@@ -5,7 +5,8 @@ import { assertPermission } from "@/lib/permissions";
 import { canTransition } from "@/lib/permissions";
 import { getDb, newId, nowIso, run, get } from "@/lib/db";
 import { sendApplicationEmail } from "@/lib/email";
-import { enqueueTask, workerIsOnline } from "@/lib/automation";
+import { enqueueBrowserApplyWithOutbox, dispatchBrowserApplyOutbox } from "@/lib/worker-dispatch-outbox";
+import { isWorkerDispatchConfigured } from "@/lib/worker-dispatch";
 import { relativeStoragePath } from "@/lib/storage";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
 
@@ -62,10 +63,22 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       if (permissions.demoMode) {
         return NextResponse.json({ error: "Demo mode is enabled. Turn it off in Settings before submitting real applications." }, { status: 400 });
       }
-      if (!await workerIsOnline()) {
-        return NextResponse.json({ ok: false, error: "Browser automation worker is offline. Open the official application page and complete it manually.", fallback: "manual" }, { status: 503 });
+      // Browser work is queue-first with an on-demand cloud worker: a fresh
+      // heartbeat is not required to accept an approved application. Only a
+      // missing dispatch configuration makes browser submission unavailable.
+      if (!isWorkerDispatchConfigured()) {
+        return NextResponse.json({ ok: false, error: "Browser automation is not configured. Open the official application page and complete it manually.", fallback: "manual" }, { status: 503 });
       }
-      const taskId = await enqueueTask(user.id, "browser-apply", { applicationId: id, jobId: detail.application.jobId, submit: true }, 2);
+      // Task + outbox row are committed together; only then do we signal the
+      // worker, awaiting a bounded dispatch. A dispatch failure never fails
+      // the submit or marks Applied — the queued task stays authoritative.
+      const queued = await enqueueBrowserApplyWithOutbox(
+        user.id,
+        { applicationId: id, jobId: detail.application.jobId, submit: true },
+        2,
+      );
+      const taskId = queued.taskId;
+      await dispatchBrowserApplyOutbox(queued);
       await run("UPDATE applications SET state='Applying', application_method='browser', last_event_at=?, updated_at=? WHERE id=? AND user_id=?", [now, now, id, user.id]);
       await run("INSERT INTO application_events (id, application_id, user_id, event_type, from_state, to_state, detail, created_at) VALUES (?, ?, ?, 'application.browser_queued', 'Approved', 'Applying', ?, ?)", [newId("evt"), id, user.id, JSON.stringify({ taskId }), now]);
       return NextResponse.json({ ok: true, state: "Applying", method: "browser", taskId });

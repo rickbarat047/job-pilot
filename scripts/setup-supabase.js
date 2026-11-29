@@ -8,6 +8,7 @@ const MIGRATIONS = [
   "0003_push_subscriptions.sql",
   "0004_push_subscriptions_rls.sql",
   "0005_rls_hardening.sql",
+  "0006_worker_dispatch_outbox.sql",
 ];
 
 async function main() {

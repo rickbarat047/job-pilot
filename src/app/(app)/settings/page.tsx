@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/form-controls";
 import { Select } from "@/components/ui/form-controls";
 import { Checkbox } from "@/components/ui/misc";
 import { Badge } from "@/components/ui/badge";
+import { workerStateBadgeVariant, workerStateLabel } from "@/lib/worker-state";
 
 interface EmailIntegration {
   provider: string;
@@ -26,6 +27,32 @@ interface WorkerStatus {
   lastHeartbeat: string | null;
   online: boolean;
   meta: Record<string, unknown>;
+  recentlySeen?: boolean;
+  processing?: boolean;
+  leaseExpiresAt?: string | null;
+  workerState?: string;
+  workerStateHealthy?: boolean;
+  workerStateReason?: string;
+  workerDiagnostics?: {
+    online: boolean;
+    lastHeartbeat: string | null;
+    processing: boolean;
+    status?: string;
+    recentlySeen?: boolean;
+    leaseExpiresAt?: string | null;
+  } | null;
+  lastDispatchAt?: string | null;
+  lastExecutionAt?: string | null;
+  oldestQueuedTaskAgeMs?: number | null;
+  consecutiveDispatchFailures?: number;
+  consecutiveExecutionFailures?: number;
+}
+
+function formatAge(ms: number | null | undefined): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms)) return "—";
+  if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
+  if (ms < 3_600_000) return `${Math.round(ms / 60_000)}m`;
+  return `${Math.round(ms / 3_600_000)}h`;
 }
 
 const EMPTY_INTEGRATION: EmailIntegration = {
@@ -48,7 +75,8 @@ export default function SettingsPage() {
       const data = await response.json();
       setWorker(data);
     } catch {
-      setWorker({ status: "offline", lastHeartbeat: null, online: false, meta: {} });
+      // A failed probe is shown as Unknown, never as a healthy online worker.
+      setWorker({ status: "offline", lastHeartbeat: null, online: false, meta: {}, workerState: "unknown" });
     }
   }, []);
 
@@ -127,7 +155,11 @@ export default function SettingsPage() {
     toast.success("Email integration removed.");
   }
 
-  const workerOnline = Boolean(worker?.online);
+  const workerState = worker?.workerState ?? "unknown";
+  const workerLabel = workerStateLabel(workerState);
+  const workerVariant = workerStateBadgeVariant(workerState);
+  const outboxUnavailable = workerState === "outbox_unavailable";
+  const workerFailed = outboxUnavailable || workerState === "dispatch_failed" || workerState === "execution_failed" || workerState === "stale";
 
   return (
     <div className="space-y-6">
@@ -205,24 +237,53 @@ export default function SettingsPage() {
               <CardTitle>Browser automation worker</CardTitle>
               <CardDescription>The worker fills approved application forms. It never bypasses CAPTCHAs, MFA or login walls.</CardDescription>
             </div>
-            <Badge variant={workerOnline ? "success" : "warning"}>{workerOnline ? "Online" : "Offline"}</Badge>
+            <Badge variant={workerVariant}>{workerLabel}</Badge>
           </div>
         </CardHeader>
         <CardContent className="space-y-3 text-sm">
+          <p className={workerFailed ? "font-medium text-destructive" : "text-muted-foreground"}>{worker?.workerStateReason ?? "Waiting for worker diagnostics."}</p>
           <div className="grid gap-2 sm:grid-cols-2">
             <div className="rounded-xl border border-border p-3">
-              <div className="text-xs text-muted-foreground">Status</div>
+              <div className="text-xs text-muted-foreground">Heartbeat status</div>
               <div className="font-medium">{worker?.status ?? "offline"}</div>
             </div>
             <div className="rounded-xl border border-border p-3">
               <div className="text-xs text-muted-foreground">Last heartbeat</div>
               <div className="font-medium">{worker?.lastHeartbeat ? new Date(worker.lastHeartbeat).toLocaleString() : "Never"}</div>
             </div>
+            <div className="rounded-xl border border-border p-3">
+              <div className="text-xs text-muted-foreground">Last dispatch</div>
+              <div className="font-medium">{worker?.lastDispatchAt ? new Date(worker.lastDispatchAt).toLocaleString() : "Never"}</div>
+            </div>
+            <div className="rounded-xl border border-border p-3">
+              <div className="text-xs text-muted-foreground">Last execution</div>
+              <div className="font-medium">{worker?.lastExecutionAt ? new Date(worker.lastExecutionAt).toLocaleString() : "Never"}</div>
+            </div>
+            <div className="rounded-xl border border-border p-3">
+              <div className="text-xs text-muted-foreground">Oldest queued task</div>
+              <div className="font-medium">{formatAge(worker?.oldestQueuedTaskAgeMs)}</div>
+            </div>
+            <div className="rounded-xl border border-border p-3">
+              <div className="text-xs text-muted-foreground">Dispatch failures (consecutive)</div>
+              <div className="font-medium">{worker?.consecutiveDispatchFailures ?? 0}</div>
+            </div>
+            <div className="rounded-xl border border-border p-3">
+              <div className="text-xs text-muted-foreground">Execution failures (consecutive)</div>
+              <div className="font-medium">{worker?.consecutiveExecutionFailures ?? 0}</div>
+            </div>
+            <div className="rounded-xl border border-border p-3">
+              <div className="text-xs text-muted-foreground">Heartbeat online / processing</div>
+              <div className="font-medium">{worker?.workerDiagnostics?.online ? "Online" : "Offline"} / {worker?.workerDiagnostics?.processing ? "Yes" : "No"}</div>
+            </div>
           </div>
-          {workerOnline ? (
-            <p className="text-muted-foreground">Approved applications can be submitted with browser automation from the application page.</p>
-          ) : (
+          {outboxUnavailable ? (
+            <p className="font-medium text-destructive">The dispatch outbox could not be read. Worker status is unavailable — this is not an idle or healthy worker. Check database access and the dispatch outbox; queued applications remain intact.</p>
+          ) : workerState === "not_configured" ? (
             <p className="text-muted-foreground">Deploy the worker from <code className="rounded bg-muted px-1 py-0.5">worker/</code> and set <code className="rounded bg-muted px-1 py-0.5">WORKER_TOKEN</code> plus <code className="rounded bg-muted px-1 py-0.5">APP_URL</code>. Until then, JobPilot opens the official application page for manual submission.</p>
+          ) : workerFailed ? (
+            <p className="text-muted-foreground">The worker needs attention. Check the dispatch token, workflow run and stale queue above; queued applications remain intact.</p>
+          ) : (
+            <p className="text-muted-foreground">Approved applications can be submitted with browser automation from the application page.</p>
           )}
           <Button variant="outline" onClick={loadWorker}>Refresh worker status</Button>
         </CardContent>

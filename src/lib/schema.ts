@@ -342,6 +342,29 @@ CREATE TABLE IF NOT EXISTS automation_tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON automation_tasks(status, next_run_at);
 
+-- Mirror of supabase/migrations/0006_worker_dispatch_outbox.sql. No payload or
+-- user data is duplicated here; the queue remains the source of truth.
+CREATE TABLE IF NOT EXISTS worker_dispatch_outbox (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL UNIQUE REFERENCES automation_tasks(id) ON DELETE CASCADE,
+  state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'leased', 'accepted', 'failed')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_retry_at TEXT,
+  last_attempt_at TEXT,
+  error_category TEXT,
+  created_at TEXT,
+  updated_at TEXT,
+  workflow_run_id TEXT,
+  execution_status TEXT,
+  tasks_processed INTEGER,
+  tasks_succeeded INTEGER,
+  tasks_failed INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_worker_dispatch_outbox_state ON worker_dispatch_outbox(state);
+CREATE INDEX IF NOT EXISTS idx_worker_dispatch_outbox_next_retry_at ON worker_dispatch_outbox(next_retry_at);
+CREATE INDEX IF NOT EXISTS idx_worker_dispatch_outbox_state_next_retry ON worker_dispatch_outbox(state, next_retry_at);
+CREATE INDEX IF NOT EXISTS idx_worker_dispatch_outbox_task_id ON worker_dispatch_outbox(task_id);
+
 CREATE TABLE IF NOT EXISTS automation_runs (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

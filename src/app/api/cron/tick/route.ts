@@ -3,6 +3,7 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 import { all, get, parseJson, run } from "@/lib/db";
 import { processAutomationTasks } from "@/lib/automation";
+import { recoverWorkerDispatchOutbox } from "@/lib/worker-dispatch-outbox";
 import { runDiscovery } from "@/lib/discovery";
 import { logger } from "@/lib/logger";
 
@@ -72,6 +73,15 @@ export async function POST(request: Request) {
     results.push({ automation: true, ok: false, error: error instanceof Error ? error.message : String(error) });
   }
 
+  // Queue-aware recovery of browser-apply dispatch: due pending rows, expired
+  // leases, retryable failures and orphaned queued tasks. Never fails the tick.
+  let workerDispatchRecovery: unknown;
+  try {
+    workerDispatchRecovery = { ok: true, ...(await recoverWorkerDispatchOutbox()) };
+  } catch {
+    workerDispatchRecovery = { ok: false, error: "Worker dispatch recovery unavailable." };
+  }
+
   // Daily match digest (Resend) — fire-and-forget, gated to once per 24h per user.
   if (process.env.RESEND_API_KEY) {
     for (const user of users) {
@@ -116,5 +126,5 @@ export async function POST(request: Request) {
 
   const hasMore = !cycleComplete && users.length === BATCH_SIZE;
   logger.info("Cron tick completed", { batch: users.length, processed: results.length, hasMore, cycleComplete });
-  return NextResponse.json({ ok: true, batch: users.length, processed: results.length, hasMore, cursor: persistedCursor, results });
+  return NextResponse.json({ ok: true, batch: users.length, processed: results.length, hasMore, cursor: persistedCursor, workerDispatchRecovery, results });
 }

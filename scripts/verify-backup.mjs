@@ -116,7 +116,7 @@ async function main() {
 
   // Prove migration compatibility: the latest additive migrations must apply
   // cleanly on top of a database restored from the backup.
-  for (const migration of ["0001_schema.sql", "0003_push_subscriptions.sql"]) {
+  for (const migration of ["0001_schema.sql", "0003_push_subscriptions.sql", "0006_worker_dispatch_outbox.sql"]) {
     runBinary(
       "psql",
       ["-v", "ON_ERROR_STOP=1", "-f", join(repoRoot, "supabase", "migrations", migration)],
