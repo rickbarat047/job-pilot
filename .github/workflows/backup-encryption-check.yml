@@ -1,6 +1,7 @@
 name: Backup encryption check
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - ".github/workflows/backup.yml"
@@ -9,6 +10,7 @@ on:
       - "scripts/backup-encryption.mjs"
       - "src/lib/backup-encryption.test.ts"
       - "src/lib/backup-encryption-live.test.ts"
+      - "src/lib/backup-encryption-cli.test.ts"
       - "BACKUP.md"
 
 permissions:
@@ -23,24 +25,28 @@ jobs:
     name: Synthetic age encrypt/decrypt check (no production secrets)
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      AGE_VERSION: "1.3.2"
-      AGE_ASSET: "age-v1.3.2-linux-amd64.tar.gz"
-      AGE_SHA256: "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10"
-      AGE_DIR: ${{ runner.temp }}/age
-      AGE_ARCHIVE: ${{ runner.temp }}/age-v1.3.2-linux-amd64.tar.gz
-      AGE_CHECKSUM: ${{ runner.temp }}/age-v1.3.2-linux-amd64.tar.gz.sha256
-      AGE_KEY: ${{ runner.temp }}/backup-pr-test-identity.txt
-      RECIPIENT_FILE: ${{ runner.temp }}/backup-pr-test-recipient.txt
-      ORIG_DIR: ${{ runner.temp }}/backup-pr-originals
-      PR_OUT: ${{ runner.temp }}/backup-pr-check
-      MISSING_RECIPIENT_OUT: ${{ runner.temp }}/backup-pr-missing-recipient
-      ENCRYPT_FAILURE_OUT: ${{ runner.temp }}/backup-pr-encrypt-failure
-      RECOVER_DIR: ${{ runner.temp }}/backup-pr-recovered
-      DECRYPTED: ${{ runner.temp }}/backup-pr-decrypted.tar.gz
-      LOG_DIR: ${{ runner.temp }}/backup-pr-logs
     steps:
       - uses: actions/checkout@v4
+      - name: Configure disposable test paths
+        run: |
+          set -euo pipefail
+          {
+            echo 'AGE_VERSION=1.3.2'
+            echo 'AGE_ASSET=age-v1.3.2-linux-amd64.tar.gz'
+            echo 'AGE_SHA256=cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10'
+            echo "AGE_DIR=$RUNNER_TEMP/age"
+            echo "AGE_ARCHIVE=$RUNNER_TEMP/age-v1.3.2-linux-amd64.tar.gz"
+            echo "AGE_CHECKSUM=$RUNNER_TEMP/age-v1.3.2-linux-amd64.tar.gz.sha256"
+            echo "AGE_KEY=$RUNNER_TEMP/backup-pr-test-identity.txt"
+            echo "RECIPIENT_FILE=$RUNNER_TEMP/backup-pr-test-recipient.txt"
+            echo "ORIG_DIR=$RUNNER_TEMP/backup-pr-originals"
+            echo "PR_OUT=$RUNNER_TEMP/backup-pr-check"
+            echo "MISSING_RECIPIENT_OUT=$RUNNER_TEMP/backup-pr-missing-recipient"
+            echo "ENCRYPT_FAILURE_OUT=$RUNNER_TEMP/backup-pr-encrypt-failure"
+            echo "RECOVER_DIR=$RUNNER_TEMP/backup-pr-recovered"
+            echo "DECRYPTED=$RUNNER_TEMP/backup-pr-decrypted.tar.gz"
+            echo "LOG_DIR=$RUNNER_TEMP/backup-pr-logs"
+          } >> "$GITHUB_ENV"
 
       - name: Install pinned age (checksum verified before extraction or execution)
         run: |
