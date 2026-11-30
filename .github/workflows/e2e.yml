@@ -82,25 +82,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/0002_rls.sql
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/0003_push_subscriptions.sql
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/0004_push_subscriptions_rls.sql
-          # company_reviews is bootstrap-created (src/lib/schema.ts), not versioned,
-          # but 0005 alters it. Create it here on the fresh DB before 0005 runs.
-          psql -v ON_ERROR_STOP=1 <<'SQL'
-          CREATE TABLE IF NOT EXISTS company_reviews (
-            id TEXT PRIMARY KEY,
-            company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
-            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
-            title TEXT,
-            comment TEXT,
-            pros TEXT,
-            cons TEXT,
-            would_recommend INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            UNIQUE(user_id, company_id)
-          );
-          CREATE INDEX IF NOT EXISTS idx_company_reviews_company ON company_reviews(company_id);
-          SQL
+          # company_reviews is created by migration 0005 itself; no hidden DDL here.
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/0005_rls_hardening.sql
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/0006_worker_dispatch_outbox.sql
       - name: Verify worker dispatch outbox migration on the disposable database
@@ -115,28 +97,9 @@ jobs:
         env:
           RLS_TEST_DATABASE_URL: "postgres://${{ env.E2E_DB_USER }}:${{ env.E2E_DB_PASSWORD }}@127.0.0.1:${{ env.E2E_DB_PORT }}/${{ env.E2E_DB_NAME }}?sslmode=disable"
         run: |
-          # company_reviews is created by app bootstrap (src/lib/schema.ts), not
-          # by a versioned migration. The migration step already created it for
-          # 0005; keep this IF NOT EXISTS so the 0005 probe also works in
-          # isolation. The probe runs in one transaction that is always rolled
+          # The 0005 migration is self-contained: it creates company_reviews if
+          # needed. The probe runs in one transaction that is always rolled
           # back, leaving the E2E database exactly as it was found.
-          psql -v ON_ERROR_STOP=1 <<'SQL'
-          CREATE TABLE IF NOT EXISTS company_reviews (
-            id TEXT PRIMARY KEY,
-            company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
-            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
-            title TEXT,
-            comment TEXT,
-            pros TEXT,
-            cons TEXT,
-            would_recommend INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            UNIQUE(user_id, company_id)
-          );
-          CREATE INDEX IF NOT EXISTS idx_company_reviews_company ON company_reviews(company_id);
-          SQL
           npx vitest run src/lib/rls-validation.test.ts
       - name: Run discovery → application E2E
         run: npm run test:e2e

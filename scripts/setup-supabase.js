@@ -21,6 +21,8 @@ async function main() {
   // explicit trusted CA; local disposable databases keep sslmode=disable.
   const helpers = await import("./backup-lib.mjs");
   redact = helpers.redactSecrets;
+  // Read-only, fail-closed prerequisite checks (no fake roles or auth.uid()).
+  const { verifyMigrationPrerequisites } = await import("../src/lib/migration-readiness.ts");
   const conn = helpers.parseConnectionUrl(databaseUrl);
   const tls = helpers.buildPgTlsConfig({
     sslDisabled: process.env.DATABASE_SSL === "false" || conn.sslmode === "disable",
@@ -41,6 +43,9 @@ async function main() {
   await client.query("GRANT ALL ON SCHEMA public TO postgres;");
   console.log("Ensured public schema (no broad PUBLIC grant)");
   for (const file of MIGRATIONS) {
+    // Fail closed before each dependent migration. Errors are sanitized and
+    // name the missing prerequisites; nothing is created as a stand-in.
+    await verifyMigrationPrerequisites(client, file);
     const sql = fs.readFileSync(path.join("supabase", "migrations", file), "utf8");
     await client.query(sql);
     console.log(`Applied ${file}`);
