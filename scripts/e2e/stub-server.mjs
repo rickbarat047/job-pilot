@@ -93,6 +93,11 @@ const server = createServer((req, res) => {
     return;
   }
 
+  if (url.pathname === "/repos/rickbarat047/job-pilot/actions/workflows/browser-worker.yml/dispatches" && req.method === "POST") {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
   if (url.pathname === "/health") {
     json(res, 200, { ok: true });
     return;

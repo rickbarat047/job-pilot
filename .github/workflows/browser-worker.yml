@@ -1,20 +1,30 @@
 name: Browser worker
 
+# Primary trigger: workflow_dispatch, called by the app when a browser-apply
+# task is queued. The cron schedule is only a fallback for missed dispatches.
 on:
+  workflow_dispatch:
   schedule:
     - cron: "*/10 * * * *"
-  workflow_dispatch:
 
 permissions:
   contents: read
 
+# One worker at a time: a second run must never claim a task already in flight.
+# queue:max lets up to 100 pending runs wait their turn in FIFO order; arrivals
+# beyond that are cancelled by GitHub. This is overflow protection only — it is
+# NOT a substitute for database-level recovery of queued tasks (a lost dispatch
+# is still recovered by the schedule fallback and by the outbox itself).
 concurrency:
   group: browser-worker
   cancel-in-progress: false
+  queue: max
 
 jobs:
   run:
     runs-on: ubuntu-latest
+    # The worker's hard cap (MAX_RUNTIME_MS) is below this job timeout so it can
+    # finish the current task and post an honest offline heartbeat itself.
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -28,16 +38,20 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
+          # Cache is keyed on the lockfile so the browser matches the installed
+          # Playwright version; no hardcoded browser revision.
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install Playwright browsers matching the lockfile
         run: npx playwright install chromium --with-deps
-      - name: Run browser worker
+      - name: Run bounded one-shot queue drain
         env:
           APP_URL: ${{ secrets.APP_URL }}
           WORKER_TOKEN: ${{ secrets.WORKER_TOKEN }}
           HEADLESS: "true"
+          # ONE_SHOT=1 is a bounded drain (many tasks, exit on idle/cap), not
+          # "exactly one task".
           ONE_SHOT: "1"
           POLL_INTERVAL_MS: "1000"
-          # Scheduled one-shot worker: 10m cron + 10m job timeout + 10m grace.
-          WORKER_ONLINE_WINDOW_MS: "1800000"
+          DRAIN_IDLE_MS: "35000"
+          MAX_RUNTIME_MS: "480000"
         run: node scripts/browser-worker.mjs

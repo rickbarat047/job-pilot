@@ -60,15 +60,57 @@ export async function writeFile(relativePath: string, data: Buffer | string): Pr
   return relativePath;
 }
 
+export interface StorageKeyValidation {
+  ok: boolean;
+  key?: string;
+  error?: string;
+}
+
+/** Validate a storage key before any read/write operation.
+ *
+ * Rejects absolute paths, `..` traversal segments, backslash separators,
+ * null bytes, and empty or whitespace-only keys. Returns a normalised,
+ * forward-slash key on success.
+ */
+export function validateStorageKey(relativePath: string): StorageKeyValidation {
+  if (typeof relativePath !== "string" || relativePath.trim() === "") {
+    return { ok: false, error: "storage key is empty" };
+  }
+  if (relativePath.includes("\0")) {
+    return { ok: false, error: "storage key contains a null byte" };
+  }
+  if (relativePath.startsWith("/") || /^[A-Za-z]:[\\/]/.test(relativePath)) {
+    return { ok: false, error: "storage key must be relative, not absolute" };
+  }
+  if (relativePath.includes("\\")) {
+    return { ok: false, error: "storage key contains invalid backslash separator" };
+  }
+  const segments = relativePath.split("/");
+  for (const segment of segments) {
+    if (segment === "" || segment === "." || segment === "..") {
+      return { ok: false, error: "storage key contains invalid path segment" };
+    }
+  }
+  return { ok: true, key: relativePath };
+}
+
 export async function readFile(relativePath: string): Promise<Buffer> {
+  const validation = validateStorageKey(relativePath);
+  if (!validation.ok) {
+    throw new Error(validation.error);
+  }
+  const key = validation.key;
+  if (!key) {
+    throw new Error("invalid storage key");
+  }
   const storage = supabaseStorage();
   if (storage) {
-    const { data, error } = await storage.client.storage.from(storage.bucket).download(relativePath);
+    const { data, error } = await storage.client.storage.from(storage.bucket).download(key);
     if (error || !data) throw new Error(error?.message || "Unable to read file.");
     const arrayBuffer = await data.arrayBuffer();
     return Buffer.from(arrayBuffer);
   }
-  return readFileSync(absoluteStoragePath(relativePath));
+  return readFileSync(absoluteStoragePath(key));
 }
 
 export async function fileExists(relativePath: string): Promise<boolean> {

@@ -12,6 +12,7 @@ import {
   shouldReportOfflineAtShutdown,
   isClaimFailure,
 } from "../../scripts/browser-worker-lib.mjs";
+import { DRAIN_DEFAULTS, positiveMs } from "../../scripts/browser-worker.mjs";
 
 describe("browser worker - env validation", () => {
   it("fails clearly when APP_URL is missing", () => {
@@ -108,6 +109,20 @@ describe("browser worker - claim failures", () => {
   it("does not treat an empty result as a claim failure", () => {
     expect(isClaimFailure(null)).toBe(false);
     expect(isClaimFailure(undefined)).toBe(false);
+  });
+});
+
+describe("browser worker - bounded drain configuration", () => {
+  it("defaults DRAIN_IDLE_MS to 35s and MAX_RUNTIME_MS to 8 minutes", () => {
+    expect(DRAIN_DEFAULTS.drainIdleMs).toBe(35_000);
+    expect(DRAIN_DEFAULTS.maxRuntimeMs).toBe(8 * 60 * 1000);
+  });
+  it("falls back to defaults for missing, zero, negative or non-numeric values", () => {
+    expect(positiveMs(undefined, 35_000)).toBe(35_000);
+    expect(positiveMs("0", 35_000)).toBe(35_000);
+    expect(positiveMs("-1", 35_000)).toBe(35_000);
+    expect(positiveMs("abc", 35_000)).toBe(35_000);
+    expect(positiveMs("1500", 35_000)).toBe(1_500);
   });
 });
 

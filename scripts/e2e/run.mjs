@@ -139,6 +139,8 @@ async function main() {
     AI_API_KEY: "e2e-local-key",
     AI_BASE_URL: `${STUB_URL}/v1`,
     WORKER_TOKEN,
+    GITHUB_WORKER_DISPATCH_TOKEN: "e2e-dispatch-token",
+    GITHUB_API_URL: STUB_URL,
     APP_URL,
     E2E_ALLOW_FIXTURE: "1",
     E2E_FIXTURE_JOBS: fixturePath,
@@ -227,6 +229,8 @@ async function main() {
       WORKER_TOKEN,
       HEADLESS: "true",
       ONE_SHOT: "1",
+        DRAIN_IDLE_MS: "1000",
+        MAX_RUNTIME_MS: "120000",
       POLL_INTERVAL_MS: "1000",
       STORAGE_DIR: join(maildir, "storage"),
     });
