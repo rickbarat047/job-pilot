@@ -30,6 +30,7 @@ import {
   isAuthFailure,
   isCriticalHeartbeatFailure,
   shutdownExitCode,
+  redactError,
 } from "./browser-worker-lib.mjs";
 import { normalizeTaskResult } from "./persistent-worker.mjs";
 import {
@@ -187,7 +188,7 @@ export function createOneShotDrainWorker(options = {}) {
         state.offlinePosted = true;
       } catch (err) {
         state.offlineHeartbeatFailed = true;
-        log("error", `offline heartbeat failed: ${redact(err?.message ?? err)}`);
+        log("error", `offline heartbeat failed: ${redactError(err)}`);
       }
     }
 
@@ -212,7 +213,7 @@ export function createOneShotDrainWorker(options = {}) {
       });
     } catch (err) {
       state.executionReportFailed = true;
-      log("error", `execution completion report failed: ${redact(err?.message ?? err)}`);
+      log("error", `execution completion report failed: ${redactError(err)}`);
     }
 
     const exitCode = shutdownExitCode(
@@ -239,7 +240,7 @@ export function createOneShotDrainWorker(options = {}) {
       await executionReporter.start(startedAt);
     } catch (err) {
       state.executionReportFailed = true;
-      log("error", `execution start report failed: ${redact(err?.message ?? err)}`);
+      log("error", `execution start report failed: ${redactError(err)}`);
     }
 
     // Startup heartbeat: online but idle. Auth/404/5xx are fatal and must fail
@@ -249,7 +250,7 @@ export function createOneShotDrainWorker(options = {}) {
     } catch (err) {
       state.criticalHeartbeatFailed = true;
       noteErrorCategory(err);
-      log("error", `startup heartbeat failed: ${redact(err?.message ?? err)}`);
+      log("error", `startup heartbeat failed: ${redactError(err)}`);
       if (isFatal(err)) {
         exitReason = "fatal";
         log("info", `bounded drain finishing (${exitReason})`);
@@ -274,10 +275,10 @@ export function createOneShotDrainWorker(options = {}) {
           if (isCriticalHeartbeatFailure(err) || isFatal(err)) {
             state.criticalHeartbeatFailed = true;
             noteErrorCategory(err);
-            log("error", `lease heartbeat failed critically: ${redact(err?.message ?? err)}`);
+            log("error", `lease heartbeat failed critically: ${redactError(err)}`);
             if (isFatal(err)) { exitReason = "fatal"; break; }
           } else {
-            log("error", `lease heartbeat failed: ${redact(err?.message ?? err)}`);
+            log("error", `lease heartbeat failed: ${redactError(err)}`);
           }
         }
       }
@@ -292,7 +293,7 @@ export function createOneShotDrainWorker(options = {}) {
         if (!aborted()) state.processingFailed = true;
         noteErrorCategory(err);
         if (isCriticalHeartbeatFailure(err) || isFatal(err)) state.criticalHeartbeatFailed = true;
-        log("error", `claim failed: ${redact(err?.message ?? err)}`);
+        log("error", `claim failed: ${redactError(err)}`);
         break;
       }
 
@@ -334,7 +335,7 @@ export function createOneShotDrainWorker(options = {}) {
           try {
             await sendHeartbeat("online", { processing: true, taskId });
           } catch (err) {
-            log("error", `task heartbeat failed: ${redact(err?.message ?? err)}`);
+            log("error", `task heartbeat failed: ${redactError(err)}`);
           }
         }
       })();
@@ -391,7 +392,7 @@ export function createOneShotDrainWorker(options = {}) {
       } catch (err) {
         state.processingFailed = true;
         noteErrorCategory(err);
-        log("error", `result report failed for ${taskId}: ${redact(err?.message ?? err)}`);
+        log("error", `result report failed for ${taskId}: ${redactError(err)}`);
       }
       state.tasksProcessed += 1;
       // A task counts as failed if its result was failed OR could not be
@@ -406,7 +407,7 @@ export function createOneShotDrainWorker(options = {}) {
           await sendHeartbeat("online", { processing: false });
         } catch (err) {
           if (isCriticalHeartbeatFailure(err) || isFatal(err)) state.criticalHeartbeatFailed = true;
-          log("error", `processing-clear heartbeat failed: ${redact(err?.message ?? err)}`);
+          log("error", `processing-clear heartbeat failed: ${redactError(err)}`);
         }
       }
     }
@@ -534,7 +535,7 @@ async function fillGeneric(page, candidate, documents, answers, fieldsFilled) {
   if (resumeDoc) {
     let resumePath = null;
     try { resumePath = await downloadDocument(resumeDoc, null, await tmpDir()); } catch (e) {
-      console.error("resume download failed: %s", redact(e instanceof Error ? e.message : String(e)));
+      console.error(`resume download failed: ${redactError(e)}`);
     }
     if (resumePath) {
       const fileInputs = await page.locator("input[type=file]").all();
@@ -727,7 +728,7 @@ async function executeTask(taskPayload, ctx = {}) {
   const headless = process.env.HEADLESS !== "false";
   const browserTimeoutMs = Number(process.env.BROWSER_TIMEOUT_MS || 120_000);
   const ats = detectAts(job?.applicationUrl);
-  console.log("ATS detected:", ats);
+  console.log(`ATS detected: ${ats}`);
 
   // Playwright is loaded lazily so this module can be imported for unit tests
   // without launching a browser or requiring the dependency at import time.
@@ -924,7 +925,7 @@ try {
 }
 if (invokedDirectly) {
   main().catch((err) => {
-    console.error("fatal worker error: %s", redact(err instanceof Error ? err.message : String(err)));
+    console.error(`fatal worker error: ${redactError(err)}`);
     process.exitCode = 1;
   });
 }

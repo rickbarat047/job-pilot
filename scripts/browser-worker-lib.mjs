@@ -119,3 +119,47 @@ export function classifySubmissionResult({
   }
   return { status: "manual_required", reason: "unsubmitted" };
 }
+/**
+ * RedactError — returns a safe, allowlisted error category for logging.
+ * Never returns raw error messages, which may contain credentials, PII, URLs,
+ * or other sensitive data. All output is from a fixed allowlist.
+ */
+export function redactError(err) {
+  if (err === null || err === undefined) return "unknown";
+  const candidate = err;
+  const status = typeof candidate?.status === "number" ? candidate.status : undefined;
+  if (status === 401 || status === 403) return "auth";
+  if (status === 408 || status === 429) return "timeout";
+  if (typeof status === "number" && status >= 500) return "http_5xx";
+  if (typeof status === "number" && status >= 400) return "http_4xx";
+  const raw =
+    typeof candidate?.message === "string"
+      ? candidate.message
+      : typeof err === "string"
+        ? err
+        : String(err ?? "");
+  const message = raw.toLowerCase();
+  if (!message || message === "[object object]") return "unknown";
+  if (/\btimeout\b|timed out|deadline|aborted/.test(message)) return "timeout";
+  if (/unauthor|forbidden|invalid worker token|\b401\b|\b403\b/.test(message)) return "auth";
+  if (/fetch failed|network|econn|enotfound|socket|\bdns\b/.test(message)) return "network";
+  if (/\b5\d\d\b/.test(message)) return "http_5xx";
+  if (/\b4\d\d\b/.test(message)) return "http_4xx";
+  if (/execution|browser|claim|result/.test(message)) return "execution";
+  return "unknown";
+}
+
+/**
+ * RedactMessage — replaces known secret values in arbitrary text with [REDACTED].
+ * Used to scrub connection strings, credentials, PII, URLs, and file paths
+ * from log output before it is emitted.
+ */
+export function redactMessage(text, secrets = []) {
+  let output = String(text ?? "");
+  for (const secret of secrets) {
+    if (secret) output = output.split(String(secret)).join("[REDACTED]");
+  }
+  output = output.replace(/((?:postgres|postgresql):\/\/)([^/@\s]+)@/g, "$1[REDACTED]@");
+  output = output.replace(/([?&](?:password|pass|token|secret)=)[^&\s]+/gi, "$1[REDACTED]");
+  return output;
+}

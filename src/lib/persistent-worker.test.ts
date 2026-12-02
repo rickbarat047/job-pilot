@@ -409,7 +409,7 @@ describe("persistent worker - reconnect and lease recovery", () => {
     expect(claimCalls).toBe(2);
     expect(h.executorCalls).toHaveLength(1);
     expect(results(h.requests)).toHaveLength(1);
-    expect(h.logs.join(" ")).toMatch(/422|lock/i);
+    expect(h.logs.join(" ")).toMatch(/task claim failed: http_4xx/i);
     expect(summary.exitCode).toBe(0);
   });
 });
@@ -427,7 +427,7 @@ describe("persistent worker - credential safety and fatal errors", () => {
 
     expect(claims(h.requests)).toHaveLength(0);
     expect(summary.exitCode).toBe(1);
-    expect(h.logs.join(" ")).toMatch(/401|token/i);
+    expect(h.logs.join(" ")).toMatch(/startup heartbeat failed critically: auth/i);
   });
 
   it("never prints the worker token in logs or serializes it into a request body", async () => {
