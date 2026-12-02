@@ -85,6 +85,8 @@ jobs:
           # company_reviews is created by migration 0005 itself; no hidden DDL here.
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/0005_rls_hardening.sql
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/0006_worker_dispatch_outbox.sql
+          # company_contacts is created by migration 0001 itself; 0007 hardens it.
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/0007_company_contacts_rls.sql
       - name: Verify worker dispatch outbox migration on the disposable database
         run: |
           outbox_present="$(psql -v ON_ERROR_STOP=1 -Atc "select to_regclass('public.worker_dispatch_outbox') is not null")"

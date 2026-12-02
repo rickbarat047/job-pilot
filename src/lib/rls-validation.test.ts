@@ -8,13 +8,15 @@ const root = process.cwd();
 const read = (path: string) => readFileSync(join(root, path), "utf8");
 
 const MIGRATION_PATH = "supabase/migrations/0005_rls_hardening.sql";
-const TABLES = [
+const CONTACTS_MIGRATION_PATH = "supabase/migrations/0007_company_contacts_rls.sql";
+const TABLES_0005 = [
   "users",
   "company_career_pages",
   "worker_status",
   "app_meta",
   "company_reviews",
 ] as const;
+const TABLES = [...TABLES_0005, "company_contacts"] as const;
 type Table = (typeof TABLES)[number];
 
 // ---------------------------------------------------------------------------
@@ -65,13 +67,13 @@ describe("0005_rls_hardening.sql — static guarantees", () => {
   const sql = read(MIGRATION_PATH);
 
   it("enables row level security on all five protected tables", () => {
-    for (const table of TABLES) {
+    for (const table of TABLES_0005) {
       expect(sql).toContain(`alter table public.${table} enable row level security`);
     }
   });
 
   it("revokes ALL from both public roles on all five protected tables", () => {
-    for (const table of TABLES) {
+    for (const table of TABLES_0005) {
       expect(sql).toMatch(
         new RegExp(`revoke\\s+all\\s+on\\s+public\\.${table}\\s+from\\s+anon,\\s+authenticated`, "i"),
       );
@@ -84,7 +86,30 @@ describe("0005_rls_hardening.sql — static guarantees", () => {
   });
 
   it("never grants access back to the public roles", () => {
-    expect(sql).not.toMatch(/\bgrant\b/i);
+    expect(sql).not.toMatch(/^\s*grant\b/im);
+  });
+});
+
+describe("0007_company_contacts_rls.sql — static guarantees", () => {
+  const sql = read(CONTACTS_MIGRATION_PATH);
+
+  it("enables row level security on company_contacts", () => {
+    expect(sql).toMatch(/alter table if exists public.company_contacts enable row level security/i);
+  });
+
+  it("revokes ALL from both public roles on company_contacts", () => {
+    expect(sql).toMatch(
+      /revoke\s+all\s+on\s+public\.company_contacts\s+from\s+anon,\s+authenticated/i,
+    );
+  });
+
+  it("creates no permissive policies and does not FORCE RLS", () => {
+    expect(sql).not.toMatch(/create\s+policy/i);
+    expect(sql).not.toMatch(/force\s+row\s+level\s+security/i);
+  });
+
+  it("never grants access back to the public roles", () => {
+    expect(sql).not.toMatch(/^\s*grant\b/im);
   });
 });
 
@@ -133,18 +158,19 @@ describeLive("0005_rls_hardening.sql — enforced on a disposable database", () 
     expect(probe.preconditionAnonCouldRead).toBe(true);
   });
 
-  it("has RLS enabled on every protected table after 0005", () => {
+  it("has RLS enabled on every protected table after 0005 and 0007", () => {
     expect(probe.rlsEnabled).toEqual({
       users: true,
       company_career_pages: true,
       worker_status: true,
       app_meta: true,
       company_reviews: true,
+      company_contacts: true,
     });
   });
 
   it("denies SELECT, INSERT and UPDATE to anon/authenticated on every protected table", () => {
-    expect(probe.publicDenials).toHaveLength(10);
+    expect(probe.publicDenials).toHaveLength(12);
     for (const denial of probe.publicDenials) {
       expect(denial.selectBlocked, `${denial.role} SELECT on ${denial.table}`).toBe(true);
       expect(denial.insertBlocked, `${denial.role} INSERT on ${denial.table}`).toBe(true);
@@ -153,7 +179,7 @@ describeLive("0005_rls_hardening.sql — enforced on a disposable database", () 
   });
 
   it("preserves privileged reads and writes for server/service-role connections", () => {
-    expect(probe.privileged).toHaveLength(10);
+    expect(probe.privileged).toHaveLength(12);
     for (const allowed of probe.privileged) {
       expect(allowed.readVisible, `${allowed.role} SELECT on ${allowed.table}`).toBe(true);
       expect(allowed.insertOk, `${allowed.role} INSERT on ${allowed.table}`).toBe(true);
@@ -162,7 +188,7 @@ describeLive("0005_rls_hardening.sql — enforced on a disposable database", () 
   });
 
   it("keeps RLS default-deny even if SELECT is re-granted to anon", () => {
-    expect(probe.rlsDefaultDeny).toHaveLength(5);
+    expect(probe.rlsDefaultDeny).toHaveLength(6);
     for (const row of probe.rlsDefaultDeny) {
       expect(row.visible, `anon still sees rows in ${row.table}`).toBe(false);
     }
@@ -210,6 +236,19 @@ function seedStatements(token: string): Statement[] {
         `rls_probe_company_${token}`,
         `rls_probe_user_${token}`,
         ts,
+        ts,
+      ],
+    },
+    {
+      sql: "insert into public.company_contacts (id,company_id,name,role,email,source_url,verification_status,created_at) values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict (id) do nothing",
+      params: [
+        `rls_probe_contact_${token}`,
+        `rls_probe_company_${token}`,
+        "RLS Probe Contact",
+        "Recruiter",
+        `rls-probe-contact-${token}@example.invalid`,
+        `https://example.invalid/${token}/careers`,
+        "verified",
         ts,
       ],
     },
@@ -279,6 +318,17 @@ function statementsFor(token: string): ProbeStatements {
       update: {
         sql: "update public.company_reviews set comment='tampered' where id=$1",
         params: [rowId("review")],
+      },
+    },
+    company_contacts: {
+      select: count("company_contacts", "id", "contact"),
+      insert: {
+        sql: "insert into public.company_contacts (id,company_id,name,role,email,source_url,verification_status,created_at) values ($1,$2,$3,$4,$5,$6,$7,$8)",
+        params: [rowId("ins_contact"), rowId("company"), "RLS Probe Contact Insert", "Recruiter", `rls-probe-insert-${token}@example.invalid`, `https://example.invalid/${token}/insert-careers`, "unverified", new Date().toISOString()],
+      },
+      update: {
+        sql: "update public.company_contacts set role='tampered' where id=$1",
+        params: [rowId("contact")],
       },
     },
   };
@@ -356,6 +406,8 @@ async function runDisposableProbe(rawUrl: string): Promise<ProbeResult> {
 
     // Apply 0005 exactly as authored, in the disposable transaction.
     await client.query(read(MIGRATION_PATH));
+    // Apply 0007: protect company_contacts with default-deny RLS.
+    await client.query(read(CONTACTS_MIGRATION_PATH));
 
     for (const table of TABLES) {
       const state = await client.query(

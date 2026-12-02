@@ -22,6 +22,22 @@ This documents the verified state on branch `jp-025-027-cloud-worker-reliability
 
 `.github/workflows/e2e.yml` no longer contains manual `company_reviews` DDL in the migration-provisioning step or the RLS probe. Migrations 0001–0006 run in order; the disposable Postgres job still creates local Supabase compatibility fixtures and keeps the outbox and RLS assertions.
 
+## `company_contacts` RLS protection (JP-034)
+
+`public.company_contacts` holds shared company-level recruiter contact information sourced from public company pages. It is **not** user-owned: there is no `user_id` column, and it must **not** be gated behind `auth.uid()`. Direct database/PostgREST access by the `anon` and `authenticated` roles must be denied. The application reaches this table only through its authenticated API routes (`/api/companies/[id]/contacts`, `/api/companies/[id]/discover-contacts`), which require a signed-in user (`requireApiUser`) and connect as the table owner (`postgres`), who bypasses RLS. Enabling RLS here therefore hardens direct access without changing server-side behaviour.
+
+Migration `0007_company_contacts_rls.sql`:
+
+- Enables RLS on `public.company_contacts` (`CREATE TABLE IF NOT EXISTS` is not needed; the table exists from 0001).
+- Revokes `ALL` on `public.company_contacts` from both `anon` and `authenticated`.
+- Creates **no** user-facing policies and does **not** `FORCE ROW LEVEL SECURITY`.
+- Never grants access back to `PUBLIC`.
+- Idempotent: safe to apply more than once.
+
+Migration readiness preflight (`src/lib/migration-readiness.ts`) verifies before 0007 that `anon`, `authenticated` and `public.company_contacts` exist. It is read-only and never creates fake roles or auth objects.
+
+The E2E workflow applies migration 0007 after 0006, and `src/lib/rls-validation.test.ts` verifies on a disposable PostgreSQL database that `anon` and `authenticated` are denied SELECT/INSERT/UPDATE/DELETE on `company_contacts`, that RLS is enabled, and that privileged server-side access still works.
+
 ## Supabase Auth prerequisites and setup preflight
 
 Production/compatible Supabase databases must already provide:
@@ -50,8 +66,8 @@ On a disposable local Postgres (no production):
 
 1. Create an empty database.
 2. Create local-only Supabase compatibility fixtures: roles `anon`, `authenticated`; schema `auth`; zero-arg `auth.uid()` returning uuid/text.
-3. Apply migrations 0001 → 0006 in order with `psql -v ON_ERROR_STOP=1`.
-4. Verify `app_meta`, `company_reviews`, `worker_dispatch_outbox` exist and RLS is enabled on protected tables.
+3. Apply migrations 0001 → 0007 in order with `psql -v ON_ERROR_STOP=1`.
+4. Verify `app_meta`, `company_reviews`, `company_contacts`, `worker_dispatch_outbox` exist and RLS is enabled on protected tables.
 5. Run `RLS_TEST_DATABASE_URL=postgres://.../fresh-db npm test -- src/lib/rls-validation.test.ts`.
 
-This was performed on local PG 17.12: all migrations applied cleanly, 37 tables had RLS enabled, and the RLS validation suite passed 12/12. No production Supabase was contacted.
+This was performed on local PG 17.12: all migrations applied cleanly, 38 tables had RLS enabled (including `company_contacts`), and the RLS validation suite passed 16/16. No production Supabase was contacted.

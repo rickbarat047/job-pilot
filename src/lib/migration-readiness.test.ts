@@ -18,6 +18,7 @@ const MIGRATIONS = [
   "0004_push_subscriptions_rls.sql",
   "0005_rls_hardening.sql",
   "0006_worker_dispatch_outbox.sql",
+  "0007_company_contacts_rls.sql",
 ] as const;
 type Migration = (typeof MIGRATIONS)[number];
 
@@ -46,7 +47,13 @@ function mockPg(migration: Migration, present: Record<string, boolean>) {
 }
 
 const ALL_PRESENT: Record<string, boolean> = Object.fromEntries(
-  ["0002_rls.sql", "0004_push_subscriptions_rls.sql", "0005_rls_hardening.sql", "0006_worker_dispatch_outbox.sql"]
+  [
+    "0002_rls.sql",
+    "0004_push_subscriptions_rls.sql",
+    "0005_rls_hardening.sql",
+    "0006_worker_dispatch_outbox.sql",
+    "0007_company_contacts_rls.sql",
+  ]
     .flatMap((migration) => queriesForMigration(migration).map((query) => [query.label, true])),
 );
 
@@ -120,6 +127,18 @@ describe("setup-supabase migration readiness preflight", () => {
     await expectMissing("0006_worker_dispatch_outbox.sql", "relation:public.automation_tasks", /automation_tasks/i);
   });
 
+  it("fails closed when the anon role is missing before 0007", async () => {
+    await expectMissing("0007_company_contacts_rls.sql", "role:anon", /anon/i);
+  });
+
+  it("fails closed when the authenticated role is missing before 0007", async () => {
+    await expectMissing("0007_company_contacts_rls.sql", "role:authenticated", /authenticated/i);
+  });
+
+  it("fails closed when public.company_contacts is missing before 0007", async () => {
+    await expectMissing("0007_company_contacts_rls.sql", "relation:public.company_contacts", /company_contacts/i);
+  });
+
   it("passes every migration when the full prerequisite fixture is present", async () => {
     for (const migration of MIGRATIONS) {
       const { client, calls } = mockPg(migration, ALL_PRESENT);
@@ -181,6 +200,11 @@ describe("setup-supabase migration readiness preflight", () => {
     ]);
     expect(queriesForMigration("0006_worker_dispatch_outbox.sql").map((query) => query.label)).toEqual([
       "relation:public.automation_tasks",
+    ]);
+    expect(queriesForMigration("0007_company_contacts_rls.sql").map((query) => query.label)).toEqual([
+      "role:anon",
+      "role:authenticated",
+      "relation:public.company_contacts",
     ]);
   });
 });

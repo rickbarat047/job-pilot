@@ -9,6 +9,7 @@ const MIGRATIONS = [
   "0004_push_subscriptions_rls.sql",
   "0005_rls_hardening.sql",
   "0006_worker_dispatch_outbox.sql",
+  "0007_company_contacts_rls.sql",
 ];
 
 // Fallback redactor until the shared helper is loaded (it never sees a secret).

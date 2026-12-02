@@ -60,6 +60,11 @@ const HARDENING_QUERIES: ReadinessQuery[] = [
   relation("relation:public.companies", "companies"),
 ];
 
+const CONTACTS_QUERIES: ReadinessQuery[] = [
+  ...AUTH_QUERIES.slice(0, 2),
+  relation("relation:public.company_contacts", "company_contacts"),
+];
+
 const DESCRIPTIONS: Record<string, string> = {
   "role:anon": "Supabase role 'anon' is missing",
   "role:authenticated": "Supabase role 'authenticated' is missing",
@@ -70,6 +75,7 @@ const DESCRIPTIONS: Record<string, string> = {
   "relation:public.worker_status": "required relation public.worker_status is missing",
   "relation:public.app_meta": "required relation public.app_meta is missing",
   "relation:public.companies": "required relation public.companies is missing",
+  "relation:public.company_contacts": "required relation public.company_contacts is missing",
   "relation:public.automation_tasks": "required relation public.automation_tasks is missing",
 };
 
@@ -87,6 +93,8 @@ export function queriesForMigration(migration: string): ReadinessQuery[] {
       return [...HARDENING_QUERIES];
     case "0006_worker_dispatch_outbox.sql":
       return [relation("relation:public.automation_tasks", "automation_tasks")];
+    case "0007_company_contacts_rls.sql":
+      return [...CONTACTS_QUERIES];
     default:
       // 0001 creates the base tables; 0003 creates its own table. Neither has
       // external prerequisites.
