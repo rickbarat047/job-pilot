@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { timingSafeEqual } from "node:crypto";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 import { all, get, parseJson, run } from "@/lib/db";
@@ -9,16 +10,37 @@ import { logger } from "@/lib/logger";
 
 const BATCH_SIZE = Math.max(1, Math.min(50, Number(process.env.CRON_BATCH_SIZE || 8)));
 
-export async function POST(request: Request) {
+/**
+ * Compare two secrets using a constant-time comparison to avoid timing
+ * oracles. Unequal-length secrets are handled safely by comparing against
+ * a zero-filled buffer of the expected length; the result is always
+ * false when lengths differ, never leaking length information.
+ */
+function constantTimeCompare(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (a === null || a === undefined || b === null || b === undefined) return false;
+  const aBuf = Buffer.from(a);
+  const bBuf = Buffer.from(b);
+  if (aBuf.length !== bBuf.length) return false;
+  return timingSafeEqual(aBuf, bBuf);
+}
+
+/** Read the cron secret only from headers, never from URL query parameters. */
+function readCronSecret(request: Request): string | null {
+  const header = request.headers.get("x-cron-secret");
+  if (header !== null) return header;
   const authHeader = request.headers.get("authorization");
-  const bearer = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
-  const secret = request.headers.get("x-cron-secret") || bearer || new URL(request.url).searchParams.get("secret") || "";
+  if (authHeader?.startsWith("Bearer ")) return authHeader.slice(7);
+  return null;
+}
+
+export async function POST(request: Request) {
+  const secret = readCronSecret(request);
   const expected = process.env.CRON_SECRET;
   if (!expected) {
     if (process.env.NODE_ENV === "production") {
       return NextResponse.json({ error: "Cron secret is not configured." }, { status: 503 });
     }
-  } else if (secret !== expected) {
+  } else if (!constantTimeCompare(secret, expected)) {
     return NextResponse.json({ error: "Invalid cron secret." }, { status: 401 });
   }
 

@@ -534,7 +534,7 @@ async function fillGeneric(page, candidate, documents, answers, fieldsFilled) {
   if (resumeDoc) {
     let resumePath = null;
     try { resumePath = await downloadDocument(resumeDoc, null, await tmpDir()); } catch (e) {
-      console.error("resume download failed", e instanceof Error ? e.message : e);
+      console.error("resume download failed: %s", redact(e instanceof Error ? e.message : String(e)));
     }
     if (resumePath) {
       const fileInputs = await page.locator("input[type=file]").all();
@@ -727,7 +727,7 @@ async function executeTask(taskPayload, ctx = {}) {
   const headless = process.env.HEADLESS !== "false";
   const browserTimeoutMs = Number(process.env.BROWSER_TIMEOUT_MS || 120_000);
   const ats = detectAts(job?.applicationUrl);
-  console.log("ATS detected:", ats, "for", job?.applicationUrl);
+  console.log("ATS detected:", ats);
 
   // Playwright is loaded lazily so this module can be imported for unit tests
   // without launching a browser or requiring the dependency at import time.
@@ -924,7 +924,7 @@ try {
 }
 if (invokedDirectly) {
   main().catch((err) => {
-    console.error("fatal worker error", err instanceof Error ? err.message : err);
+    console.error("fatal worker error: %s", redact(err instanceof Error ? err.message : String(err)));
     process.exitCode = 1;
   });
 }

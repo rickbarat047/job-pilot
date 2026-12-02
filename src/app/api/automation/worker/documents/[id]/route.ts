@@ -47,7 +47,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         "cache-control": "no-store",
       },
     });
-  } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to read document." }, { status: 404 });
+  } catch {
+    // Never leak storage paths, bucket names, or provider error messages.
+    return NextResponse.json({ error: "Unable to read document." }, { status: 404 });
   }
 }

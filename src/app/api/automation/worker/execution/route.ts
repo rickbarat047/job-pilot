@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { verifyWorkerToken } from "@/lib/worker-auth";
 import { buildExecutionBody } from "@/lib/worker-execution";
-import { run } from "@/lib/db";
+import { affectedRows, run } from "@/lib/db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,7 +41,7 @@ export async function POST(request: Request) {
       ],
     );
 
-    return NextResponse.json({ ok: true, updated: Number(result ?? 0) });
+    return NextResponse.json({ ok: true, updated: affectedRows(result) });
   } catch {
     return NextResponse.json({ error: "Unable to record worker execution." }, { status: 400 });
   }
