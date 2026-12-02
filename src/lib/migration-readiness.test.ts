@@ -90,8 +90,30 @@ describe("setup-supabase migration readiness preflight", () => {
     await expectMissing("0004_push_subscriptions_rls.sql", "function:auth.uid()", /auth\.uid\(\)/i);
   });
 
-  it("fails closed when company_reviews is missing before 0005", async () => {
-    await expectMissing("0005_rls_hardening.sql", "relation:public.company_reviews", /company_reviews/i);
+  it("fails closed when public.companies is missing before 0005", async () => {
+    await expectMissing("0005_rls_hardening.sql", "relation:public.companies", /companies/i);
+  });
+
+  it("fails closed when public.users is missing before 0005", async () => {
+    await expectMissing("0005_rls_hardening.sql", "relation:public.users", /users/i);
+  });
+
+  it("fails closed when public.company_career_pages is missing before 0005", async () => {
+    await expectMissing("0005_rls_hardening.sql", "relation:public.company_career_pages", /company_career_pages/i);
+  });
+
+  it("fails closed when public.worker_status is missing before 0005", async () => {
+    await expectMissing("0005_rls_hardening.sql", "relation:public.worker_status", /worker_status/i);
+  });
+
+  it("fails closed when public.app_meta is missing before 0005", async () => {
+    await expectMissing("0005_rls_hardening.sql", "relation:public.app_meta", /app_meta/i);
+  });
+
+  it("allows company_reviews to be absent before 0005 because 0005 creates it", async () => {
+    const { client, calls } = mockPg("0005_rls_hardening.sql", withMissing("relation:public.company_reviews"));
+    await expect(verifyMigrationPrerequisites(client, "0005_rls_hardening.sql")).resolves.toMatchObject({ ok: true });
+    expect(calls.some((call) => /company_reviews/i.test(call.sql))).toBe(false);
   });
 
   it("fails closed when automation_tasks is missing before 0006", async () => {
@@ -155,7 +177,7 @@ describe("setup-supabase migration readiness preflight", () => {
       "relation:public.company_career_pages",
       "relation:public.worker_status",
       "relation:public.app_meta",
-      "relation:public.company_reviews",
+      "relation:public.companies",
     ]);
     expect(queriesForMigration("0006_worker_dispatch_outbox.sql").map((query) => query.label)).toEqual([
       "relation:public.automation_tasks",
@@ -240,5 +262,19 @@ describe("setup-supabase TLS behaviour is preserved", () => {
     expect(setup).toMatch(/ssl:\s*tls\.ssl/);
     expect(setup).not.toMatch(/connectionString\s*:/);
     expect(setup).not.toMatch(/rejectUnauthorized:\s*false/);
+  });
+});
+
+describe("fresh migration chain ordering", () => {
+  it("does not create company_reviews in 0001 and creates it in 0005 before RLS/revokes", () => {
+    const schema = read("supabase/migrations/0001_schema.sql");
+    expect(schema).not.toMatch(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?company_reviews/i);
+    const hardening = read("supabase/migrations/0005_rls_hardening.sql");
+    const create = hardening.search(/create\s+table\s+if\s+not\s+exists\s+public\.company_reviews/i);
+    const rls = hardening.search(/alter\s+table\s+public\.company_reviews\s+enable\s+row\s+level\s+security/i);
+    const revoke = hardening.search(/revoke\s+all\s+on\s+public\.company_reviews/i);
+    expect(create).toBeGreaterThanOrEqual(0);
+    expect(rls).toBeGreaterThan(create);
+    expect(revoke).toBeGreaterThan(create);
   });
 });

@@ -29,7 +29,7 @@ Production/compatible Supabase databases must already provide:
 - roles `anon` and `authenticated`;
 - schema `auth`;
 - zero-arg callable `auth.uid()` (0002 RLS policies use `auth.uid()::text`);
-- for 0005: all relations it touches, including `company_reviews` (now created by 0005 itself in a fresh migration chain, but preflight checks the state required at that point);
+- for 0005: `anon`, `authenticated`, `public.users`, `public.companies`, `public.company_career_pages`, `public.worker_status` and `public.app_meta` only — `public.company_reviews` is created by 0005 itself and is intentionally not a preflight prerequisite;
 - for 0006: `public.automation_tasks` for the outbox foreign key.
 
 `scripts/setup-supabase.js` calls `verifyMigrationPrerequisites(client, file)` before each dependent migration. The helper in `src/lib/migration-readiness.ts` performs **read-only catalog checks** and fails closed with sanitized errors naming only the missing prerequisite. It never prints credentials, connection strings or certificate content. It does **not** create fake roles, fake `auth.uid()` or any auth objects on a real database. TLS configuration from JP-031 is unchanged (strict CA/hostname validation).

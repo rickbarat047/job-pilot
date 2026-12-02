@@ -57,7 +57,7 @@ const HARDENING_QUERIES: ReadinessQuery[] = [
   relation("relation:public.company_career_pages", "company_career_pages"),
   relation("relation:public.worker_status", "worker_status"),
   relation("relation:public.app_meta", "app_meta"),
-  relation("relation:public.company_reviews", "company_reviews"),
+  relation("relation:public.companies", "companies"),
 ];
 
 const DESCRIPTIONS: Record<string, string> = {
@@ -69,7 +69,7 @@ const DESCRIPTIONS: Record<string, string> = {
   "relation:public.company_career_pages": "required relation public.company_career_pages is missing",
   "relation:public.worker_status": "required relation public.worker_status is missing",
   "relation:public.app_meta": "required relation public.app_meta is missing",
-  "relation:public.company_reviews": "required relation public.company_reviews is missing",
+  "relation:public.companies": "required relation public.companies is missing",
   "relation:public.automation_tasks": "required relation public.automation_tasks is missing",
 };
 
