@@ -7,3 +7,22 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## Project engineering skills (OpenCode)
+
+Six project-local skills are registered in `.opencode/skills/<id>/SKILL.md` and are advertised automatically by OpenCode v2.3.2. Load them with the `skill` tool by ID when the task matches:
+
+| Skill ID | Use for |
+|---|---|
+| `nextjs-app-router` | Route Handlers, server/client boundaries, cookie sessions, Next 16 App Router conventions and deprecations. |
+| `typescript-quality` | Strict typing, shared domain types, database row narrowing, safe JSON columns. |
+| `supabase-postgres` | Dual SQLite/Postgres provider, migrations, RLS, Supabase Storage, transactions, TLS. |
+| `application-security` | Auth/authz, worker tokens, rate limits, path ownership, deletion safety, secrets. |
+| `testing-regression` | Vitest conventions, TDD red/green, E2E and Playwright worker, verification gates. |
+| `github-engineering` | Safe branching, explicit staging, checkpoint commits, PR discipline, continuity docs. |
+
+Usage guidelines:
+- Invoke the matching skill before editing code in that domain; skills encode JobPilot's actual conventions, not generic advice.
+- For Next.js framework work, still read the relevant `node_modules/next/dist/docs/` guide first (the Next.js block above takes precedence).
+- Skills are instructions only; they do not change application behavior. Keep them updated when project conventions change.
+- Project skill IDs override global skills with the same ID; avoid creating duplicate IDs.

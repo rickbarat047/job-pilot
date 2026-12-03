@@ -9,6 +9,9 @@
 4. Read the active plan: `.planning/.active_plan` → `task_plan.md`, `findings.md`, `progress.md`.
 5. Resume the highest-priority unfinished task listed in `OPENCODE_PROGRESS.md`.
 
+## Available project skills
+OpenCode v2.3.2 discovers six project-local skills from `.opencode/skills/<id>/SKILL.md`: `nextjs-app-router`, `typescript-quality`, `supabase-postgres`, `application-security`, `testing-regression`, `github-engineering`. Invoke them by ID with the `skill` tool when the task matches; see `AGENTS.md` for the inventory and usage guidelines.
+
 ## Repository
 - Remote: `https://github.com/rickbarat047/job-pilot.git`
 - Active workspace: `G:\job ai`

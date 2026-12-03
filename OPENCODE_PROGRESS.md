@@ -3,10 +3,10 @@
 > Updated at every verified milestone. Another engineer should be able to reconstruct the whole session from this file plus `DEVELOPMENT_HANDOFF.md`.
 
 ## Current phase
-Phase 6 — Verify and checkpoint. Milestone 1 (reconciliation + fail-closed account deletion) complete and verified locally.
+OPENCODE-002 — Engineering toolkit. Six project-local OpenCode skills created and verified; no application functionality was changed.
 
 ## Current task
-None blocked. Next milestone: E2E verification of account deletion against a real Postgres instance (currently blocked by the unavailable local E2E database), then address the deferred HTTP status-code semantics.
+Finalize documentation and review Git scope before publishing the toolkit checkpoint. Next development milestone remains real-database E2E verification of account deletion (locally blocked by the unavailable Postgres at `127.0.0.1:55432`).
 
 ## Completed tasks
 1. Read-only reconciliation of both worktrees; full report in `RECONCILIATION_REPORT.md`.
@@ -19,7 +19,8 @@ None blocked. Next milestone: E2E verification of account deletion against a rea
 8. **Milestone 1:** fail-closed account deletion implemented and regression-tested (red → green), all verification gates re-run and passing.
 
 ## Work in progress
-- None. Milestone 1 checkpoint is committed, pushed, and under review in PR #4.
+- Milestone 1 checkpoint is committed, pushed, and under review in PR #4.
+- OPENCODE-002: toolkit documentation complete; Git scope review and checkpoint publication pending.
 
 ## Checkpoint (milestone 1)
 - **Branch:** `opencode/jobpilot-continuation-20261203` (tracking `origin/...`)
@@ -28,11 +29,23 @@ None blocked. Next milestone: E2E verification of account deletion against a rea
 - **Pull request:** https://github.com/rickbarat047/job-pilot/pull/4 — targets `jp-025-027-cloud-worker-reliability` as a stacked PR because PR #3 is still open. **Not merged.**
 
 ## Files modified this session
+Milestone 1 (already committed):
 - `src/app/api/settings/account/route.ts` — fail-closed storage-reference audit; best-effort session cleanup.
 - `src/lib/account-cleanup.security.test.ts` — rewritten ownership test (503/fail-closed), plus two new regression tests.
 - `.planning/2026-12-03-opencode-jobpilot-takeover/{task_plan.md,findings.md,progress.md}`
 - `RECONCILIATION_REPORT.md`, `DEVELOPMENT_HANDOFF.md`, `OPENCODE_PROGRESS.md`, `ENGINEERING_DECISIONS.md` (new)
 - Preserved inherited (pre-existing, uncommitted) changes also included in this checkpoint: `src/app/(app)/settings/page.tsx`, `src/app/page.tsx`, `src/app/privacy/page.tsx`, `src/app/sitemap.ts`, `src/lib/account-deletion.security.test.ts`, `src/lib/storage.ts`, `src/app/account-deletion/page.tsx`, `src/app/download/android/page.tsx`, `scripts/android/stage-release.ps1`, and `.planning/` history.
+
+Milestone 2 (OPENCODE-002, toolkit — no application code changed):
+- `.opencode/skills/nextjs-app-router/SKILL.md` (new)
+- `.opencode/skills/typescript-quality/SKILL.md` (new)
+- `.opencode/skills/supabase-postgres/SKILL.md` (new)
+- `.opencode/skills/application-security/SKILL.md` (new)
+- `.opencode/skills/testing-regression/SKILL.md` (new)
+- `.opencode/skills/github-engineering/SKILL.md` (new)
+- `AGENTS.md` — skill inventory and usage guidelines appended.
+- `DEVELOPMENT_HANDOFF.md`, `ENGINEERING_DECISIONS.md`, `OPENCODE_PROGRESS.md` — continuity updates.
+- Local-only planning state (not part of the toolkit commit): `.planning/2026-12-03-2026-12-03-opencode-engineering-toolkit/`.
 
 ## Bugs discovered
 1. **Orphaned PII on account deletion (high, FIXED).** `ownedStoragePaths()` dropped every candidate that failed ownership validation. With the hard-delete cascade, those files became permanently orphaned with no metadata row left for retry/audit.
@@ -69,4 +82,30 @@ PASS. `/account-deletion` and `/download/android` are prerendered. Warnings are 
 - No production deployment or production data work is authorized.
 
 ## Next recommended task
-After the checkpoint is pushed and the PR is open, attempt real-database E2E verification of the account-deletion flow once a disposable Postgres instance is available; then evaluate the deferred HTTP status-code mapping (400 → 5xx/401) as a small, separately tested change.
+Publish the reviewed OPENCODE-002 checkpoint, then attempt real-database E2E verification of the account-deletion flow once a disposable Postgres instance is available; then evaluate the deferred HTTP status-code mapping (400 → 5xx/401) as a small, separately tested change.
+
+## Tooling audit (OPENCODE-002)
+| Tool | Availability | Notes |
+|------|--------------|-------|
+| TypeScript | Available — 5.9.3 | `npm.cmd run typecheck`; strict, noEmit, `@/*` alias. |
+| ESLint | Available — 9.39.5 + eslint-config-next 16.4.6 | `npm.cmd run lint` → `eslint src`; 0 errors / 25 pre-existing warnings. |
+| Vitest | Available — 5.0.5 | `npm.cmd test`; node env, `src/**/*.test.ts`. |
+| Playwright | Available — package 1.65.1 (declared ^1.55.1) | Used as a library by `scripts/browser-worker.mjs` and `scripts/persistent-worker.mjs`; browsers present in `%LOCALAPPDATA%\ms-playwright`. No `playwright.config.*` and no `@playwright/test` runner. |
+| Supabase CLI | Not installed | Not on PATH; no installation performed. |
+| PostgreSQL client (`psql`) | Not installed | Not on PATH. |
+| pgTAP / `pg_prove` | Not installed | Not on PATH; RLS checks rely on Vitest static assertions and an opt-in loopback probe. |
+| OpenCode | v2.3.2 | Project skills discovered automatically from `.opencode/skills/`; no `opencode.json(c)` in the project, no skills array/permissions overrides globally. |
+
+No packages were installed, upgraded, or added. No production configuration was modified.
+
+## Skill validation
+- All six `SKILL.md` files have valid frontmatter: line 1 `---`, a `name:` line and a `description:` line (12 matching lines across 6 files), closing delimiter, and project-specific bodies.
+- OpenCode v2.3.2 advertised all six new skills automatically after file creation (system skill inventory update), confirming discovery without a restart.
+- Loading `@testing-regression` through the `skill` tool returned the full body with base directory `G:\job ai\.opencode\skills\testing-regression`, confirming registration and body injection.
+- No application source file was modified in this milestone.
+
+## Planning artifact hygiene
+- PR #4 diff vs `jp-025-027-cloud-worker-reliability`: 159 files, 4499 insertions, 53 deletions; 144 of those files are under `.planning/`.
+- Durable: 21 × `task_plan.md`, 21 × `findings.md`, 21 × `progress.md` — historical engineering records; keep versioned.
+- Ephemeral: 20 × `.attestation`, 20 × `.mode`, 20 × `.nonce`, 20 × `.stop_blocks`, 1 × `.active_plan` — planning-tool state; should remain local via `.gitignore` going forward.
+- Nothing was deleted or removed. New planning state from this milestone is intentionally uncommitted/local, and the tracked `.planning/.active_plan` pointer was restored to its prior value so the toolkit commit excludes it.

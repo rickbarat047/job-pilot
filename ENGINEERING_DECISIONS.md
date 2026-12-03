@@ -14,6 +14,8 @@ Decisions made during the OpenCode takeover, with rationale. Preserve these unle
 | 2026-12-03 | Clear the session best-effort after the user row is deleted | A cookie-clearing failure must not turn an already-successful deletion into a false error response; the cascade already invalidates the session. |
 | 2026-12-03 | Leave the HTTP 400 catch-all unchanged in this milestone | The client only surfaces the generic message, so retry behavior is unaffected; changing status semantics would churn three unrelated tests. Recorded as a known issue. |
 | 2026-12-03 | No production deployment or production data work | Explicitly unauthorized; no credentials or environment values are recorded in any continuity document. |
+| 2026-12-03 | Keep engineering skills project-local under `.opencode/skills/` | JobPilot-specific conventions travel with the repository; OpenCode v2.3.2 discovers them automatically and config reload is live. |
+| 2026-12-03 | Recommend, but do not remove, ephemeral `.planning/` tool state from Git in this milestone | The 144 tracked planning files are pre-existing and removal is explicitly disallowed; version durable Markdown records going forward and keep hook state local. |
 
 ## Conventions to preserve
 - Next.js 16 App Router; read `node_modules/next/dist/docs/` before writing Route Handler or framework code.
