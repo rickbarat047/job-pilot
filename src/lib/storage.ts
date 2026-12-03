@@ -128,15 +128,23 @@ export async function fileExists(relativePath: string): Promise<boolean> {
 }
 
 export async function deleteFile(relativePath: string): Promise<void> {
+  const validation = validateStorageKey(relativePath);
+  if (!validation.ok || !validation.key) {
+    throw new Error("Invalid storage path.");
+  }
+
   const storage = supabaseStorage();
   if (storage) {
-    await storage.client.storage.from(storage.bucket).remove([relativePath]);
+    const { error } = await storage.client.storage.from(storage.bucket).remove([validation.key]);
+    if (error) throw new Error("Unable to delete stored file.");
     return;
   }
   try {
-    rmSync(absoluteStoragePath(relativePath), { force: true });
-  } catch {
-    // ignore
+    rmSync(absoluteStoragePath(validation.key), { force: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw new Error("Unable to delete stored file.");
+    }
   }
 }
 

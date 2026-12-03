@@ -10,6 +10,7 @@ const navLinks = [
   { label: "Product", href: "#product" },
   { label: "How it works", href: "#how-it-works" },
   { label: "Features", href: "#capabilities" },
+  { label: "Android app", href: "/download/android" },
   { label: "Privacy", href: "#privacy" },
 ];
 

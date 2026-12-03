@@ -1,0 +1,46 @@
+# Development Handoff — JobPilot AI
+
+> Mandatory continuity document. Read this and `OPENCODE_PROGRESS.md` at the start of every session, then check `git status` and the active branch.
+
+## How to resume (checklist)
+1. Read `AGENTS.md` (workspace and, for Next.js work, `node_modules/next/dist/docs/` before writing code).
+2. Read this file and `OPENCODE_PROGRESS.md`.
+3. Run `git status --short --branch` and confirm the active branch.
+4. Read the active plan: `.planning/.active_plan` → `task_plan.md`, `findings.md`, `progress.md`.
+5. Resume the highest-priority unfinished task listed in `OPENCODE_PROGRESS.md`.
+
+## Repository
+- Remote: `https://github.com/rickbarat047/job-pilot.git`
+- Active workspace: `G:\job ai`
+- OpenCode continuation branch: `opencode/jobpilot-continuation-20261203`
+- Prior Codex worktree: `C:\Users\rickb\.codex\worktrees\jobpilot-launch\job ai` (detached HEAD, clean, **do not prune**)
+
+## What was inherited
+Both directories were at commit `0ed30098c82caa6d02352841afb10c6d50e7a489`. The Codex worktree had **no unique work** (clean, detached, no stashes). All uncommitted and untracked work lives in the active workspace and was preserved verbatim. See `RECONCILIATION_REPORT.md` for the full comparison.
+
+Latest completed Codex milestone: **JP-035A** — sanitize persistent worker logs (commit `0ed3009`, pushed, PR #3 open). Its plan has all phases complete. Inherited blocker: local E2E Postgres at `127.0.0.1:55432` was unavailable (`ECONNREFUSED`).
+
+Earlier handoff chain (JP-001..JP-035A, DB-001..DB-012) is documented in `OPENCODE_PROJECT_RECOVERY.md`.
+
+## Unfinished work at takeover (preserved, not yet committed)
+- Hard-delete account deletion in `src/app/api/settings/account/route.ts` (replaces soft delete) plus resilient `deleteFile()` in `src/lib/storage.ts`.
+- Updated security tests: `src/lib/account-cleanup.security.test.ts`, `src/lib/account-deletion.security.test.ts`.
+- New public pages: `src/app/account-deletion/page.tsx`, `src/app/download/android/page.tsx`.
+- UI/link updates: `src/app/(app)/settings/page.tsx`, `src/app/page.tsx`, `src/app/privacy/page.tsx`, `src/app/sitemap.ts`.
+- Helper: `scripts/android/stage-release.ps1`.
+- Planning state: `.planning/` (old JP plans untouched; new takeover plan active).
+
+## Current priority
+Milestone 1 is complete and verified locally: account deletion now fails closed on unsafe storage references (HTTP 503, no files deleted, no row deleted) and treats session cleanup as best-effort after deletion. See `OPENCODE_PROGRESS.md` for exact test results and commit/PR details. Next priority: real-database E2E verification (blocked locally by the unavailable Postgres instance), then the deferred HTTP status-code mapping.
+
+## Safety rules (do not violate)
+- Never use `git reset --hard`, `git clean -fd`, force push, or history rewriting.
+- Never discard or overwrite uncommitted work in either directory.
+- Never print or commit credentials, tokens, private keys, or environment variable values.
+- Never deploy to production or modify production infrastructure/data without explicit authorization.
+- Do not merge the OpenCode pull request.
+
+## Environment notes
+- Use `npm.cmd` (the `.ps1` shim is blocked by execution policy).
+- PowerShell helper scripts require `-ExecutionPolicy Bypass`.
+- Baseline Node version: v26.14.0.

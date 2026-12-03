@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -61,6 +62,7 @@ const EMPTY_INTEGRATION: EmailIntegration = {
 };
 
 export default function SettingsPage() {
+  const router = useRouter();
   const [permissions, setPermissions] = useState<Record<string, unknown>>({});
   const [notifications, setNotifications] = useState<Record<string, unknown>>({});
   const [email, setEmail] = useState<EmailIntegration>(EMPTY_INTEGRATION);
@@ -103,6 +105,25 @@ export default function SettingsPage() {
     setSaving("");
     if (!response.ok) return toast.error(data.error || "Unable to save permissions.");
     toast.success("Automation permissions saved.");
+  }
+
+  async function deleteAccount() {
+    if (!confirm("Delete your account and all associated data? This cannot be undone.")) return;
+    setSaving("delete-account");
+    try {
+      const response = await fetch("/api/settings/account", { method: "DELETE" });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast.error(result.error ?? "Unable to delete your account. Please try again.");
+        return;
+      }
+      toast.success("Your account and associated data have been deleted.");
+      router.replace("/");
+    } catch {
+      toast.error("Unable to reach JobPilot. Your account was not confirmed deleted; please retry.");
+    } finally {
+      setSaving("");
+    }
   }
 
   async function saveNotifications() {
@@ -293,7 +314,7 @@ export default function SettingsPage() {
         <CardHeader><CardTitle>Data control</CardTitle></CardHeader>
         <CardContent className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => window.open("/api/settings/account", "_blank")}>Export data</Button>
-          <Button variant="destructive" onClick={async () => { if (confirm("Delete your account and all data? This cannot be undone.")) { await fetch("/api/settings/account", { method: "DELETE" }); window.location.href = "/"; } }}>Delete account</Button>
+          <Button variant="destructive" disabled={saving === "delete-account"} onClick={deleteAccount}>{saving === "delete-account" ? "Deleting…" : "Delete account"}</Button>
         </CardContent>
       </Card>
     </div>
