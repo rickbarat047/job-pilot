@@ -94,12 +94,19 @@ async function assertDisposableDatabase(pool) {
     throw new Error("E2E_DB_NAME must match jobpilot_e2e[_suffix] before destructive E2E cleanup.");
   }
   const { rows } = await pool.query(
-    "SELECT current_database() AS db, current_user AS usr, COALESCE(inet_server_addr()::text,'local') AS addr",
+    "SELECT current_database() AS db, current_user AS usr, " +
+      "COALESCE(inet_server_addr()::text,'local') AS server_addr, " +
+      "COALESCE(inet_client_addr()::text,'local') AS client_addr",
   );
   const target = rows[0] || {};
-  const host = String(target.addr ?? "local").split("/")[0].replace(/^::ffff:/, "").replace(/^\[|\]$/g, "");
-  if (target.db !== DB_NAME || target.usr !== DB_USER || !LOOPBACK_HOSTS.has(host)) {
-    throw new Error("Refusing E2E cleanup: connected database is not the expected loopback disposable database.");
+  const normalize = (value) => String(value ?? "local").split("/")[0].replace(/^::ffff:/, "").replace(/^\[|\]$/g, "");
+  const serverHost = normalize(target.server_addr);
+  const clientHost = normalize(target.client_addr);
+  if (target.db !== DB_NAME || target.usr !== DB_USER || !LOOPBACK_HOSTS.has(serverHost)) {
+    throw new Error(
+      `Refusing E2E cleanup: unexpected database identity (db=${target.db}, user=${target.usr}, ` +
+        `client=${clientHost}, server=${serverHost}); expected ${DB_NAME}/${DB_USER} from loopback.`,
+    );
   }
   await pool.query("CREATE TABLE IF NOT EXISTS e2e_safety_marker (marker text primary key)");
   await pool.query("INSERT INTO e2e_safety_marker (marker) VALUES ($1) ON CONFLICT (marker) DO NOTHING", [SAFETY_MARKER]);
@@ -107,7 +114,7 @@ async function assertDisposableDatabase(pool) {
   if (marked.rows.length !== 1) {
     throw new Error("Refusing E2E cleanup: disposable database safety marker could not be verified.");
   }
-  check("disposable database identity verified", true, `${target.db}/${target.usr}/${host}`);
+  check("disposable database identity verified", true, `${target.db}/${target.usr}/${serverHost} (client ${clientHost})`);
 }
 
 async function applyMigrations(pool) {
