@@ -32,7 +32,6 @@ const maildir = mkdtempSync(join(tmpdir(), "jp-e2e-"));
 const fixturePath = join(repoRoot, "scripts", "e2e", "fixtures.json");
 const SAFETY_MARKER = "jobpilot-e2e-disposable";
 const DISPOSABLE_DB_RE = /^jobpilot_e2e(?:_[a-z0-9_-]+)?$/;
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "local"]);
 const localAppConfig = {
   APP_URL,
   DATABASE_URL,
@@ -102,10 +101,13 @@ async function assertDisposableDatabase(pool) {
   const normalize = (value) => String(value ?? "local").split("/")[0].replace(/^::ffff:/, "").replace(/^\[|\]$/g, "");
   const serverHost = normalize(target.server_addr);
   const clientHost = normalize(target.client_addr);
-  if (target.db !== DB_NAME || target.usr !== DB_USER || !LOOPBACK_HOSTS.has(serverHost)) {
+  // Addresses are intentionally diagnostic only: GitHub Actions maps a published
+  // container port to a Docker bridge address, so neither endpoint is loopback
+  // even though the target is an explicitly named disposable database.
+  if (target.db !== DB_NAME || target.usr !== DB_USER) {
     throw new Error(
       `Refusing E2E cleanup: unexpected database identity (db=${target.db}, user=${target.usr}, ` +
-        `client=${clientHost}, server=${serverHost}); expected ${DB_NAME}/${DB_USER} from loopback.`,
+        `client=${clientHost}, server=${serverHost}); expected ${DB_NAME}/${DB_USER}.`,
     );
   }
   await pool.query("CREATE TABLE IF NOT EXISTS e2e_safety_marker (marker text primary key)");

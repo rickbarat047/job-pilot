@@ -105,7 +105,7 @@ PASS. `/account-deletion` and `/download/android` are prerendered. Warnings are 
 
 ## E2E safety design (OPENCODE-003)
 - `E2E_SAFETY_MARKER=jobpilot-e2e-disposable` must be set in the **parent** process before any destructive cleanup; `E2E_DB_NAME` must match `jobpilot_e2e[_suffix]`.
-- Before `TRUNCATE`, the runner verifies `current_database()`, `current_user`, and loopback `inet_server_addr()`, then creates and confirms an `e2e_safety_marker` row in the target database.
+- Before `TRUNCATE`, the runner verifies `current_database()` and `current_user`, then creates and confirms an `e2e_safety_marker` row in the target database. Client/server addresses are logged for diagnostics but are **not** a gate: Docker-published CI ports present bridge addresses (`client=172.18.0.1`, `server=172.18.0.2`), so a loopback requirement rejected a genuine disposable database (CI run 47167094956).
 - Migrations `0001_schema.sql`, `0003_push_subscriptions.sql`, `0006_worker_dispatch_outbox.sql` are applied by the runner before destructive operations (`ensureSchema()` is a no-op on Postgres).
 - Child processes receive only the existing `restrictedStagingEnv` allowlist plus explicit empty Supabase/SMTP/Redis/Sentry/VAPID/CRON keys, so Next.js cannot re-inject production values from `.env`.
 - Account-deletion Stage G covers: happy path (cascade rows + storage files + session invalidation + cross-user isolation), unsafe reference → 503, storage failure → 503, DB lookup failure injection → 500, and documents that session-clear failure remains unit-covered.
