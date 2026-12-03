@@ -13,6 +13,7 @@
 - Remote: `https://github.com/rickbarat047/job-pilot.git`
 - Active workspace: `G:\job ai`
 - OpenCode continuation branch: `opencode/jobpilot-continuation-20261203`
+- Latest checkpoint: commit `7847922`, pushed; PR #4 https://github.com/rickbarat047/job-pilot/pull/4 (open, stacked on the still-open PR #3, do not merge)
 - Prior Codex worktree: `C:\Users\rickb\.codex\worktrees\jobpilot-launch\job ai` (detached HEAD, clean, **do not prune**)
 
 ## What was inherited

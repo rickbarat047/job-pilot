@@ -19,6 +19,7 @@
 - Created the three continuity documents.
 - Wrote red regression tests, confirmed exactly two failures, then implemented fail-closed validation and best-effort session cleanup; all tests now green.
 - Reviewed the full diff and scanned staged candidates for credentials; no secrets found.
+- Committed `7847922`, pushed `opencode/jobpilot-continuation-20261203`, opened PR #4 (not merged).
 
 ### Test Results
 | Test | Expected | Actual | Status |

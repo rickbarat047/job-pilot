@@ -4,7 +4,7 @@
 Safely take over JobPilot AI from Codex: reconcile both worktrees without losing work, establish a dedicated OpenCode branch and verified build/test baseline, document continuity in GitHub-visible files, and deliver at least one verified high-priority reliability fix with a pushed checkpoint and PR.
 
 ## Next Step
-Create the three continuity documents (DEVELOPMENT_HANDOFF.md, OPENCODE_PROGRESS.md, ENGINEERING_DECISIONS.md), then implement fail-closed ownership validation and session-destruction safety in the account-deletion route with regression tests.
+Record the checkpoint details in the continuity docs in a small follow-up commit and push, then resume the highest-priority unfinished task: real-database E2E verification of account deletion (blocked locally by unavailable Postgres), followed by the deferred HTTP status-code mapping.
 
 ## Current Phase
 Phase 4
@@ -43,10 +43,10 @@ Phase 4
 - **Status:** complete
 
 ### Phase 6: Verify and checkpoint
-- [ ] Run targeted + full tests, typecheck, lint, build
-- [ ] Review full git diff; confirm no secrets staged
-- [ ] Update progress docs, commit, push branch, open PR (do not merge)
-- **Status:** in_progress
+- [x] Run targeted + full tests, typecheck, lint, build
+- [x] Review full git diff; confirm no secrets staged
+- [x] Update progress docs, commit, push branch, open PR (do not merge)
+- **Status:** complete
 
 ## Decisions Made
 | Decision | Rationale |

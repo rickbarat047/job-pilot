@@ -19,7 +19,13 @@ None blocked. Next milestone: E2E verification of account deletion against a rea
 8. **Milestone 1:** fail-closed account deletion implemented and regression-tested (red → green), all verification gates re-run and passing.
 
 ## Work in progress
-- Preparing the milestone 1 checkpoint commit, push, and pull request.
+- None. Milestone 1 checkpoint is committed, pushed, and under review in PR #4.
+
+## Checkpoint (milestone 1)
+- **Branch:** `opencode/jobpilot-continuation-20261203` (tracking `origin/...`)
+- **Commit:** `7847922` — `OPENCODE-001 fail-closed account deletion, continuity docs`
+- **Push:** succeeded (new remote branch)
+- **Pull request:** https://github.com/rickbarat047/job-pilot/pull/4 — targets `jp-025-027-cloud-worker-reliability` as a stacked PR because PR #3 is still open. **Not merged.**
 
 ## Files modified this session
 - `src/app/api/settings/account/route.ts` — fail-closed storage-reference audit; best-effort session cleanup.
