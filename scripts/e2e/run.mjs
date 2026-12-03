@@ -4,10 +4,16 @@
 // No production data, credentials, AI provider or email service is contacted.
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+
+// Reuse the already-tested staging sanitizer instead of inventing a second one.
+// Node 26 strips TypeScript types natively (the staging runner uses the same import).
+const { assertStagingConfig, restrictedStagingEnv } = await import(
+  new URL("../../src/lib/staging-guard.ts", import.meta.url).href
+);
 
 const repoRoot = process.cwd();
 const APP_PORT = Number(process.env.E2E_APP_PORT ?? 3100);
@@ -24,6 +30,97 @@ const EMAIL = `e2e-${Date.now()}@example.test`;
 const password = "TestPassword123!";
 const maildir = mkdtempSync(join(tmpdir(), "jp-e2e-"));
 const fixturePath = join(repoRoot, "scripts", "e2e", "fixtures.json");
+const SAFETY_MARKER = "jobpilot-e2e-disposable";
+const DISPOSABLE_DB_RE = /^jobpilot_e2e(?:_[a-z0-9_-]+)?$/;
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "local"]);
+const localAppConfig = {
+  APP_URL,
+  DATABASE_URL,
+  WORKER_TOKEN,
+  NODE_ENV: "development",
+  E2E_ALLOW_FIXTURE: "1",
+  E2E_FIXTURE_JOBS: fixturePath,
+  AI_BASE_URL: `${STUB_URL}/v1`,
+  AI_API_KEY: "e2e-local-key",
+  STORAGE_DIR: join(maildir, "storage"),
+};
+
+assertStagingConfig(localAppConfig);
+
+/** Minimal child environment: allowlisted keys only, with production integrations neutralised. */
+function isolatedEnv(extra = {}) {
+  const child = restrictedStagingEnv(localAppConfig);
+  // Next.js loads the repository .env file itself and does not overwrite keys
+  // already present in process.env, so explicit empty values are required.
+  for (const key of [
+    "SUPABASE_URL",
+    "NEXT_PUBLIC_SUPABASE_URL",
+    "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "SUPABASE_STORAGE_BUCKET",
+    "SMTP_HOST",
+    "SMTP_PORT",
+    "SMTP_SECURE",
+    "SMTP_USER",
+    "SMTP_PASSWORD",
+    "SMTP_FROM",
+    "RESEND_API_KEY",
+    "SENTRY_DSN",
+    "NEXT_PUBLIC_SENTRY_DSN",
+    "CRON_SECRET",
+    "UPSTASH_REDIS_REST_URL",
+    "UPSTASH_REDIS_REST_TOKEN",
+    "VAPID_PUBLIC_KEY",
+    "VAPID_PRIVATE_KEY",
+  ]) {
+    child[key] = "";
+  }
+  return {
+    ...child,
+    DATABASE_SSL: "false",
+    E2E_SAFETY_MARKER: SAFETY_MARKER,
+    GITHUB_API_URL: STUB_URL,
+    GITHUB_WORKER_DISPATCH_TOKEN: "e2e-dispatch-token",
+    NEXT_TELEMETRY_DISABLED: "1",
+    ...extra,
+  };
+}
+
+async function assertDisposableDatabase(pool) {
+  if (process.env.E2E_SAFETY_MARKER !== SAFETY_MARKER) {
+    throw new Error(`E2E_SAFETY_MARKER must equal ${SAFETY_MARKER} before destructive E2E cleanup.`);
+  }
+  if (!DISPOSABLE_DB_RE.test(DB_NAME)) {
+    throw new Error("E2E_DB_NAME must match jobpilot_e2e[_suffix] before destructive E2E cleanup.");
+  }
+  const { rows } = await pool.query(
+    "SELECT current_database() AS db, current_user AS usr, COALESCE(inet_server_addr()::text,'local') AS addr",
+  );
+  const target = rows[0] || {};
+  const host = String(target.addr ?? "local").split("/")[0].replace(/^::ffff:/, "").replace(/^\[|\]$/g, "");
+  if (target.db !== DB_NAME || target.usr !== DB_USER || !LOOPBACK_HOSTS.has(host)) {
+    throw new Error("Refusing E2E cleanup: connected database is not the expected loopback disposable database.");
+  }
+  await pool.query("CREATE TABLE IF NOT EXISTS e2e_safety_marker (marker text primary key)");
+  await pool.query("INSERT INTO e2e_safety_marker (marker) VALUES ($1) ON CONFLICT (marker) DO NOTHING", [SAFETY_MARKER]);
+  const marked = await pool.query("SELECT 1 FROM e2e_safety_marker WHERE marker = $1", [SAFETY_MARKER]);
+  if (marked.rows.length !== 1) {
+    throw new Error("Refusing E2E cleanup: disposable database safety marker could not be verified.");
+  }
+  check("disposable database identity verified", true, `${target.db}/${target.usr}/${host}`);
+}
+
+async function applyMigrations(pool) {
+  for (const file of ["0001_schema.sql", "0003_push_subscriptions.sql", "0006_worker_dispatch_outbox.sql"]) {
+    const sql = readFileSync(join(repoRoot, "supabase", "migrations", file), "utf8");
+    await pool.query(sql);
+  }
+  check("disposable schema applied from migrations", true);
+}
+
+function storageFile(relativePath) {
+  return join(maildir, "storage", relativePath);
+}
 
 const children = [];
 let failures = 0;
@@ -102,11 +199,11 @@ async function main() {
 
   const pg = await import("pg");
   const pool = new pg.Pool({ connectionString: DATABASE_URL, ssl: false, max: 2 });
-  await pool.query("TRUNCATE TABLE users, jobs, automation_runs, worker_status CASCADE");
+  await assertDisposableDatabase(pool);
+  await applyMigrations(pool);
+  await pool.query("TRUNCATE TABLE users, jobs, automation_tasks, automation_runs, worker_status CASCADE");
 
-  start("stub", process.execPath, ["scripts/e2e/stub-server.mjs"], {
-    E2E_STUB_PORT: String(STUB_PORT),
-  });
+  start("stub", process.execPath, ["scripts/e2e/stub-server.mjs"], isolatedEnv({ E2E_STUB_PORT: String(STUB_PORT) }));
   await waitFor(`${STUB_URL}/health`);
   const invalidSubmit = await fetch(`${STUB_URL}/submit/check`, {
     method: "POST",
@@ -131,21 +228,7 @@ async function main() {
     String(validSubmit.status),
   );
 
-  start("app", process.execPath, ["node_modules/next/dist/bin/next", "dev", "-p", String(APP_PORT)], {
-    NODE_ENV: "development",
-    DATABASE_URL,
-    DATABASE_SSL: "false",
-    STORAGE_DIR: join(maildir, "storage"),
-    AI_API_KEY: "e2e-local-key",
-    AI_BASE_URL: `${STUB_URL}/v1`,
-    WORKER_TOKEN,
-    GITHUB_WORKER_DISPATCH_TOKEN: "e2e-dispatch-token",
-    GITHUB_API_URL: STUB_URL,
-    APP_URL,
-    E2E_ALLOW_FIXTURE: "1",
-    E2E_FIXTURE_JOBS: fixturePath,
-    NEXT_TELEMETRY_DISABLED: "1",
-  });
+  start("app", process.execPath, ["node_modules/next/dist/bin/next", "dev", "-p", String(APP_PORT)], isolatedEnv());
   await waitFor(`${APP_URL}/api/health`);
 
   console.log("Stage A — account and permissions");
@@ -224,16 +307,13 @@ async function main() {
 
   console.log("Stage D — real browser worker");
   const worker = await new Promise((resolve) => {
-    const child = start("worker", process.execPath, ["scripts/browser-worker.mjs"], {
-      APP_URL,
-      WORKER_TOKEN,
+    const child = start("worker", process.execPath, ["scripts/browser-worker.mjs"], isolatedEnv({
       HEADLESS: "true",
       ONE_SHOT: "1",
-        DRAIN_IDLE_MS: "1000",
-        MAX_RUNTIME_MS: "120000",
+      DRAIN_IDLE_MS: "1000",
+      MAX_RUNTIME_MS: "120000",
       POLL_INTERVAL_MS: "1000",
-      STORAGE_DIR: join(maildir, "storage"),
-    });
+    }));
     let output = "";
     child.stdout.on("data", (c) => (output += c));
     child.stderr.on("data", (c) => (output += c));
@@ -300,6 +380,140 @@ async function main() {
     after.rows[0].n === before.rows[0].n,
     `${before.rows[0].n} -> ${after.rows[0].n}`,
   );
+
+  console.log("Stage G — account deletion against real Postgres");
+
+  async function registerDeletionUser(email) {
+    const res = await api("POST", "/api/auth/register", {
+      name: "Deletion Test",
+      email,
+      password: "E2ePassw0rd!",
+    });
+    check(`deletion user registered (${email})`, res.status === 200 && Boolean(res.cookie), res.text.slice(0, 200));
+    const { rows } = await pool.query("SELECT id FROM users WHERE email=$1", [email]);
+    return { cookie: res.cookie, id: rows[0]?.id ?? "" };
+  }
+
+  async function seedResumeFile(userId, fileId, relativePath, contents = "e2e-file") {
+    const absolute = storageFile(relativePath);
+    mkdirSync(dirname(absolute), { recursive: true });
+    writeFileSync(absolute, contents);
+    await pool.query(
+      `INSERT INTO uploaded_resumes (id, user_id, filename, mime_type, size, storage_path)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [fileId, userId, "e2e.pdf", "application/pdf", Buffer.byteLength(contents), relativePath],
+    );
+  }
+
+  const other = await registerDeletionUser("del-other@example.test");
+  const otherPath = `users/${other.id}/cv/other.pdf`;
+  await seedResumeFile(other.id, "del_other_file", otherPath);
+
+  const happy = await registerDeletionUser("del-happy@example.test");
+  const happyPath = `users/${happy.id}/cv/happy.pdf`;
+  await seedResumeFile(happy.id, "del_happy_file", happyPath);
+  await pool.query(
+    `INSERT INTO candidate_skills (id, user_id, name) VALUES ($1, $2, $3)`,
+    ["del_happy_skill", happy.id, "TypeScript"],
+  );
+  await pool.query(
+    `INSERT INTO jobs (id, title, company_name, application_url, source, source_job_id, fingerprint)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [
+      "del_happy_job",
+      "Staff Engineer",
+      "E2E Corp",
+      `${STUB_URL}/apply/del-happy`,
+      "e2e",
+      "del-happy",
+      "del-happy-fingerprint",
+    ],
+  );
+  await pool.query(
+    `INSERT INTO applications (id, user_id, job_id, duplicate_key) VALUES ($1, $2, $3, $4)`,
+    ["del_happy_app", happy.id, "del_happy_job", "del-happy"],
+  );
+  const docPath = `users/${happy.id}/applications/del_happy_app/cover-letter.pdf`;
+  const docAbsolute = storageFile(docPath);
+  mkdirSync(dirname(docAbsolute), { recursive: true });
+  writeFileSync(docAbsolute, "e2e-doc");
+  await pool.query(
+    `INSERT INTO application_documents (id, application_id, kind, filename, path) VALUES ($1, $2, $3, $4, $5)`,
+    ["del_happy_doc", "del_happy_app", "cover-letter", "cover-letter.pdf", docPath],
+  );
+
+  const beforeDelete = await api("GET", "/api/settings/account", undefined, { cookie: happy.cookie });
+  check("deletion user account is readable before deletion", beforeDelete.status === 200, beforeDelete.text.slice(0, 200));
+  const happyDelete = await api("DELETE", "/api/settings/account", undefined, { cookie: happy.cookie });
+  check("account deletion returns success", happyDelete.status === 200, happyDelete.text.slice(0, 300));
+  check(
+    "deletion response does not leak storage or database internals",
+    !/password|token|postgres|supabase|bucket/i.test(happyDelete.text),
+    happyDelete.text.slice(0, 200),
+  );
+
+  const remaining = await pool.query(
+    `SELECT
+       (SELECT count(*) FROM users WHERE id=$1)::int AS users,
+       (SELECT count(*) FROM candidate_skills WHERE user_id=$1)::int AS skills,
+       (SELECT count(*) FROM uploaded_resumes WHERE user_id=$1)::int AS resumes,
+       (SELECT count(*) FROM applications WHERE user_id=$1)::int AS applications,
+       (SELECT count(*) FROM application_documents WHERE application_id='del_happy_app')::int AS documents,
+       (SELECT count(*) FROM sessions WHERE user_id=$1)::int AS sessions`,
+    [happy.id],
+  );
+  check(
+    "user row and every dependent row are removed by the cascade",
+    Object.values(remaining.rows[0]).every((count) => count === 0),
+    JSON.stringify(remaining.rows[0]),
+  );
+  check("owned CV file is removed from storage", !existsSync(storageFile(happyPath)));
+  check("owned application document is removed from storage", !existsSync(storageFile(docPath)));
+  const afterDelete = await api("GET", "/api/settings/account", undefined, { cookie: happy.cookie });
+  check("session is invalidated after deletion", afterDelete.status === 401, String(afterDelete.status));
+  const otherRow = await pool.query("SELECT count(*)::int AS n FROM users WHERE id=$1", [other.id]);
+  check("other user's row is unaffected", otherRow.rows[0].n === 1);
+  check("other user's file is unaffected", existsSync(storageFile(otherPath)));
+
+  const unsafe = await registerDeletionUser("del-unsafe@example.test");
+  const unsafeOwnPath = `users/${unsafe.id}/cv/own.pdf`;
+  await seedResumeFile(unsafe.id, "del_unsafe_own", unsafeOwnPath);
+  await pool.query(
+    `INSERT INTO uploaded_resumes (id, user_id, filename, mime_type, size, storage_path)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    ["del_unsafe_foreign", unsafe.id, "foreign.pdf", "application/pdf", 3, otherPath],
+  );
+  const unsafeDelete = await api("DELETE", "/api/settings/account", undefined, { cookie: unsafe.cookie });
+  check("unsafe storage reference fails closed with 503", unsafeDelete.status === 503, unsafeDelete.text.slice(0, 300));
+  const unsafeRow = await pool.query("SELECT count(*)::int AS n FROM users WHERE id=$1", [unsafe.id]);
+  check("unsafe reference keeps the account", unsafeRow.rows[0].n === 1);
+  check(
+    "unsafe reference removes no file at all",
+    existsSync(storageFile(unsafeOwnPath)) && existsSync(storageFile(otherPath)),
+  );
+
+  const broken = await registerDeletionUser("del-broken@example.test");
+  const blockedPath = `users/${broken.id}/blocked`;
+  mkdirSync(storageFile(blockedPath), { recursive: true });
+  await seedResumeFile(broken.id, "del_broken_file", blockedPath);
+  const brokenDelete = await api("DELETE", "/api/settings/account", undefined, { cookie: broken.cookie });
+  check("storage failure returns 503", brokenDelete.status === 503, brokenDelete.text.slice(0, 300));
+  const brokenRow = await pool.query("SELECT count(*)::int AS n FROM users WHERE id=$1", [broken.id]);
+  check("storage failure keeps the account", brokenRow.rows[0].n === 1);
+
+  const dbFail = await registerDeletionUser("del-dbfail@example.test");
+  await pool.query("ALTER TABLE uploaded_resumes RENAME TO uploaded_resumes_e2e_hidden");
+  try {
+    const dbFailDelete = await api("DELETE", "/api/settings/account", undefined, { cookie: dbFail.cookie });
+    check("database lookup failure returns 500", dbFailDelete.status === 500, dbFailDelete.text.slice(0, 300));
+    const dbFailRow = await pool.query("SELECT count(*)::int AS n FROM users WHERE id=$1", [dbFail.id]);
+    check("database lookup failure keeps the account", dbFailRow.rows[0].n === 1);
+    const dbFailAccount = await api("GET", "/api/settings/account", undefined, { cookie: dbFail.cookie });
+    check("database lookup failure keeps the session", dbFailAccount.status === 200, String(dbFailAccount.status));
+  } finally {
+    await pool.query("ALTER TABLE uploaded_resumes_e2e_hidden RENAME TO uploaded_resumes");
+  }
+  console.log("Session-clear failure after successful deletion is verified in account-cleanup.security.test.ts (unit).");
 
   const corruptPath = join(maildir, "corrupt-fixtures.json");
   writeFileSync(corruptPath, "{not valid json");

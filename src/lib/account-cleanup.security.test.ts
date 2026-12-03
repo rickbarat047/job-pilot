@@ -14,6 +14,14 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/auth", () => ({
+  AuthError: class AuthError extends Error {
+    status: number;
+    constructor(message: string, status = 401) {
+      super(message);
+      this.name = "AuthError";
+      this.status = status;
+    }
+  },
   requireApiUser: mocks.requireApiUser,
   destroySession: mocks.destroySession,
 }));

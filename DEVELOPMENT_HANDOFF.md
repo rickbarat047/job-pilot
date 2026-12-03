@@ -35,7 +35,7 @@ Earlier handoff chain (JP-001..JP-035A, DB-001..DB-012) is documented in `OPENCO
 - Planning state: `.planning/` (old JP plans untouched; new takeover plan active).
 
 ## Current priority
-Milestone 1 is complete and verified locally: account deletion now fails closed on unsafe storage references (HTTP 503, no files deleted, no row deleted) and treats session cleanup as best-effort after deletion. See `OPENCODE_PROGRESS.md` for exact test results and commit/PR details. Next priority: real-database E2E verification (blocked locally by the unavailable Postgres instance), then the deferred HTTP status-code mapping.
+Milestones 1–3 are complete. Account deletion fails closed on unsafe storage references (HTTP 503), treats session cleanup as best-effort, and now propagates `AuthError` status (401/403) with unexpected errors mapped to 500. The E2E runner verifies a disposable-database marker and identity, applies migrations, sanitizes child env, and exercises deletion happy/failure paths; CI adds a real postgres:16 E2E job. Next priority: push the OPENCODE-003 checkpoint and confirm the CI E2E run. See `OPENCODE_PROGRESS.md` for exact results and commit/PR details.
 
 ## Safety rules (do not violate)
 - Never use `git reset --hard`, `git clean -fd`, force push, or history rewriting.

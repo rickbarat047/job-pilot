@@ -1,6 +1,6 @@
 import path from "node:path";
 import { NextResponse } from "next/server";
-import { requireApiUser, destroySession } from "@/lib/auth";
+import { AuthError, requireApiUser, destroySession } from "@/lib/auth";
 import { all, get, run, nowIso } from "@/lib/db";
 import { deleteFile } from "@/lib/storage";
 import { getProfile, getPreferences } from "@/lib/repositories";
@@ -141,7 +141,14 @@ export async function DELETE() {
       );
     }
     return NextResponse.json({ ok: true });
-  } catch {
-    return NextResponse.json({ error: "Unable to delete account." }, { status: 400 });
+  } catch (error) {
+    // Auth failures are client errors with their own status. Everything else
+    // reaching this point is an unexpected server failure — a 400 incorrectly
+    // told clients their request was malformed when the database or runtime
+    // was actually at fault.
+    if (error instanceof AuthError) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: error.status });
+    }
+    return NextResponse.json({ error: "Unable to delete account." }, { status: 500 });
   }
 }

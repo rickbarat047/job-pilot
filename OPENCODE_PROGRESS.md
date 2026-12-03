@@ -3,10 +3,10 @@
 > Updated at every verified milestone. Another engineer should be able to reconstruct the whole session from this file plus `DEVELOPMENT_HANDOFF.md`.
 
 ## Current phase
-OPENCODE-002 — Engineering toolkit. Six project-local OpenCode skills created and verified; no application functionality was changed.
+OPENCODE-003 — Real PostgreSQL E2E and account-deletion verification. E2E harness hardened, deletion scenarios added, CI service job added, error statuses corrected; local gates green.
 
 ## Current task
-Finalize documentation and review Git scope before publishing the toolkit checkpoint. Next development milestone remains real-database E2E verification of account deletion (locally blocked by the unavailable Postgres at `127.0.0.1:55432`).
+Publish the verified checkpoint and watch the CI `e2e` job to confirm a genuine real-database E2E pass; then report the exact result. Do not merge PR #4.
 
 ## Completed tasks
 1. Read-only reconciliation of both worktrees; full report in `RECONCILIATION_REPORT.md`.
@@ -17,16 +17,22 @@ Finalize documentation and review Git scope before publishing the toolkit checkp
 6. Cascade assumption verified in both `src/lib/schema.ts` and `supabase/migrations/0001_schema.sql`, plus `PRAGMA foreign_keys = ON` in `src/lib/db.ts`.
 7. Continuity documents created: `DEVELOPMENT_HANDOFF.md`, `OPENCODE_PROGRESS.md`, `ENGINEERING_DECISIONS.md`.
 8. **Milestone 1:** fail-closed account deletion implemented and regression-tested (red → green), all verification gates re-run and passing.
+9. **Milestone 2:** six project-local OpenCode skills created, discovered, and committed in `dce4bad`; toolkit audit recorded; no application code changed.
+10. **Milestone 3 root cause:** E2E runner assumed an external Postgres at `127.0.0.1:55432` with no readiness/identity/migration checks and inherited `.env` credentials that could redirect storage to production Supabase.
+11. **Milestone 3 implementation:** fail-closed DB identity + marker checks, migrations applied by the runner, isolated child env, account-deletion happy-path and four failure scenarios, CI postgres service job.
+12. **Milestone 3 semantics:** deferred HTTP status cleanup fixed — `AuthError` propagates its status, unexpected errors return 500, fail-closed 503 preserved.
 
 ## Work in progress
-- Milestone 1 checkpoint is committed, pushed, and under review in PR #4.
-- OPENCODE-002: toolkit documentation complete; Git scope review and checkpoint publication pending.
+- Milestones 1 and 2 are committed, pushed, and under review in PR #4 (still open, not merged).
+- OPENCODE-003: all local gates pass; real-Postgres E2E can only run in CI (no local Docker/Postgres/WSL); commit/push and CI confirmation pending.
 
 ## Checkpoint (milestone 1)
 - **Branch:** `opencode/jobpilot-continuation-20261203` (tracking `origin/...`)
 - **Commit:** `7847922` — `OPENCODE-001 fail-closed account deletion, continuity docs`
 - **Push:** succeeded (new remote branch)
 - **Pull request:** https://github.com/rickbarat047/job-pilot/pull/4 — targets `jp-025-027-cloud-worker-reliability` as a stacked PR because PR #3 is still open. **Not merged.**
+- **Milestone 2 commit:** `dce4bad` — `OPENCODE-002: add project engineering skills and tooling audit` (pushed; PR #4 updated, still not merged).
+- **Milestone 3 commit:** pending verification and review; will be appended once pushed.
 
 ## Files modified this session
 Milestone 1 (already committed):
@@ -47,14 +53,23 @@ Milestone 2 (OPENCODE-002, toolkit — no application code changed):
 - `DEVELOPMENT_HANDOFF.md`, `ENGINEERING_DECISIONS.md`, `OPENCODE_PROGRESS.md` — continuity updates.
 - Local-only planning state (not part of the toolkit commit): `.planning/2026-12-03-2026-12-03-opencode-engineering-toolkit/`.
 
+Milestone 3 (OPENCODE-003, pending this checkpoint):
+- `scripts/e2e/run.mjs` — explicit E2E marker, DB identity/marker verification, migrations, isolated child env, account-deletion Stage G.
+- `src/app/api/settings/account/route.ts` — `AuthError` status propagation; unexpected errors return 500.
+- `src/lib/account-cleanup.security.test.ts`, `src/lib/account-deletion.security.test.ts` — updated with AuthError mock and new status expectations.
+- `.github/workflows/ci.yml` — isolated `e2e` job with postgres:16 service.
+- Local-only planning state (not committed): `.planning/2026-12-03-opencode-003-postgres-e2e/`.
+
 ## Bugs discovered
 1. **Orphaned PII on account deletion (high, FIXED).** `ownedStoragePaths()` dropped every candidate that failed ownership validation. With the hard-delete cascade, those files became permanently orphaned with no metadata row left for retry/audit.
 2. **False failure after successful deletion (medium, FIXED).** `destroySession()` threw inside the same try block as the irreversible delete, producing HTTP 400 even though the account was gone.
-3. **Error status semantics (low, deferred).** Genuine server errors and auth failures map to HTTP 400 in the catch-all. The client only displays the generic message, so retry behavior is unaffected; changing it would churn three unrelated tests.
+3. **Error status semantics (low, FIXED in milestone 3).** Genuine server errors and auth failures mapped to HTTP 400; now `AuthError` status (401/403) is preserved and unexpected errors return 500. Fail-closed storage errors remain 503.
+4. **E2E could target the wrong database (high, FIXED).** The runner connected to `127.0.0.1:55432` and truncated tables without checking database identity, and inherited production-shaped Supabase/SMTP env values that Next.js could load from `.env`.
 
 ## Root causes
 1. Validation was treated as a filter (drop invalid entries) rather than a precondition (abort on invalid entries), combined with a destructive cascade that removed the only record of the rejected file.
 2. Session cleanup was inside the unguarded try block containing the irreversible DB delete.
+3. The E2E runner treated a localhost port as sufficient identity proof and relied on ambient environment; neither a database marker nor a sanitized child env was enforced.
 
 ## Tests executed
 | Command | Result |
@@ -66,7 +81,18 @@ Milestone 2 (OPENCODE-002, toolkit — no application code changed):
 | `npm.cmd run lint` | exit 0; 0 errors, 25 pre-existing warnings (unchanged) |
 | `npm.cmd run build` | PASS (exit 0); 61 static pages; 5 pre-existing warnings (unchanged) |
 
-Baseline was 706 passed / 720 total; now 708 passed / 722 total (+2 new tests, no regressions).
+Milestone 3 additions:
+| Command | Result |
+|---------|--------|
+| `node --check scripts/e2e/run.mjs` | PASS (exit 0) |
+| Targeted `npm.cmd test -- src/lib/account-cleanup.security.test.ts src/lib/account-deletion.security.test.ts` | 2 files passed, 11 tests passed |
+| `npm.cmd run typecheck` | PASS (exit 0) |
+| `npm.cmd test` | 62 files passed / 2 skipped; **709 passed** / 14 skipped (723 total); 1.43s |
+| `npm.cmd run lint` | exit 0; 0 errors, 25 pre-existing warnings (unchanged) |
+| `npm.cmd run build` | PASS (exit 0); 61 static pages; 5 pre-existing warnings (unchanged) |
+| Real-Postgres E2E | Not runnable locally (`ECONNREFUSED 127.0.0.1:55432`); CI job added to provide it |
+
+Baseline was 706 passed / 720 total; after milestones 1–3: 709 passed / 723 total. No regressions.
 
 ## Build results
 PASS. `/account-deletion` and `/download/android` are prerendered. Warnings are pre-existing (pdfjs-dist ESM externalization, dynamic filesystem access tracing in `db.ts`/`storage.ts`, deprecated `middleware` convention).
@@ -77,12 +103,19 @@ PASS. `/account-deletion` and `/download/android` are prerendered. Warnings are 
 - Tests: red/green transition captured for the two new regressions; full suite green.
 - Secret scan: no private keys, live tokens, or real credentials in files staged for this milestone; all URL-pattern matches are pre-existing placeholder test fixtures. `.env`, `storage/`, `data/`, backups, and worker-local config remain gitignored.
 
+## E2E safety design (OPENCODE-003)
+- `E2E_SAFETY_MARKER=jobpilot-e2e-disposable` must be set in the **parent** process before any destructive cleanup; `E2E_DB_NAME` must match `jobpilot_e2e[_suffix]`.
+- Before `TRUNCATE`, the runner verifies `current_database()`, `current_user`, and loopback `inet_server_addr()`, then creates and confirms an `e2e_safety_marker` row in the target database.
+- Migrations `0001_schema.sql`, `0003_push_subscriptions.sql`, `0006_worker_dispatch_outbox.sql` are applied by the runner before destructive operations (`ensureSchema()` is a no-op on Postgres).
+- Child processes receive only the existing `restrictedStagingEnv` allowlist plus explicit empty Supabase/SMTP/Redis/Sentry/VAPID/CRON keys, so Next.js cannot re-inject production values from `.env`.
+- Account-deletion Stage G covers: happy path (cascade rows + storage files + session invalidation + cross-user isolation), unsafe reference → 503, storage failure → 503, DB lookup failure injection → 500, and documents that session-clear failure remains unit-covered.
+
 ## Remaining blockers
-- Local E2E Postgres `127.0.0.1:55432` unavailable (`ECONNREFUSED`) — inherited from Codex; no real-Postgres E2E verification possible locally.
+- No local Docker/Podman/Postgres/psql/WSL distro is installed; real-Postgres E2E cannot be executed in this workspace without user authorization to install tooling. CI now provides the genuine E2E run.
 - No production deployment or production data work is authorized.
 
 ## Next recommended task
-Publish the reviewed OPENCODE-002 checkpoint, then attempt real-database E2E verification of the account-deletion flow once a disposable Postgres instance is available; then evaluate the deferred HTTP status-code mapping (400 → 5xx/401) as a small, separately tested change.
+Push the OPENCODE-003 checkpoint, confirm the CI `e2e` job passes against its disposable postgres:16 service, and report the exact run result. Keep PR #4 open and unmerged.
 
 ## Tooling audit (OPENCODE-002)
 | Tool | Availability | Notes |

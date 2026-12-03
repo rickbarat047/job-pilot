@@ -20,3 +20,38 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: jobpilot_e2e
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: e2e-local-password
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d jobpilot_e2e"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Explicit marker and a narrowly named database are required before the
+      # runner is allowed to TRUNCATE anything.
+      E2E_SAFETY_MARKER: jobpilot-e2e-disposable
+      E2E_DB_NAME: jobpilot_e2e
+      E2E_DB_USER: postgres
+      E2E_DB_PASSWORD: e2e-local-password
+      E2E_DB_PORT: 55432
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
