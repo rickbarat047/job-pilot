@@ -516,14 +516,16 @@ async function main() {
   const brokenRow = await pool.query("SELECT count(*)::int AS n FROM users WHERE id=$1", [broken.id]);
   check("storage failure keeps the account", brokenRow.rows[0].n === 1);
 
-  const dbFail = await registerDeletionUser("del-dbfail@example.test");
+  // Reuse the `broken` survivor: a fifth /api/auth/register call from this
+  // harness is throttled (5 attempts / 15 min), and no new account is needed
+  // to prove that a DB lookup failure is reported as 500 without side effects.
   await pool.query("ALTER TABLE uploaded_resumes RENAME TO uploaded_resumes_e2e_hidden");
   try {
-    const dbFailDelete = await api("DELETE", "/api/settings/account", undefined, { cookie: dbFail.cookie });
+    const dbFailDelete = await api("DELETE", "/api/settings/account", undefined, { cookie: broken.cookie });
     check("database lookup failure returns 500", dbFailDelete.status === 500, dbFailDelete.text.slice(0, 300));
-    const dbFailRow = await pool.query("SELECT count(*)::int AS n FROM users WHERE id=$1", [dbFail.id]);
+    const dbFailRow = await pool.query("SELECT count(*)::int AS n FROM users WHERE id=$1", [broken.id]);
     check("database lookup failure keeps the account", dbFailRow.rows[0].n === 1);
-    const dbFailAccount = await api("GET", "/api/settings/account", undefined, { cookie: dbFail.cookie });
+    const dbFailAccount = await api("GET", "/api/settings/account", undefined, { cookie: broken.cookie });
     check("database lookup failure keeps the session", dbFailAccount.status === 200, String(dbFailAccount.status));
   } finally {
     await pool.query("ALTER TABLE uploaded_resumes_e2e_hidden RENAME TO uploaded_resumes");
