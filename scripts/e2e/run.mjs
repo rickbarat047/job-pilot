@@ -503,8 +503,14 @@ async function main() {
 
   const broken = await registerDeletionUser("del-broken@example.test");
   const blockedPath = `users/${broken.id}/blocked`;
+  // A directory at the storage key makes rmSync throw EISDIR in the app's
+  // deleteFile(), without making the harness itself fail while seeding.
   mkdirSync(storageFile(blockedPath), { recursive: true });
-  await seedResumeFile(broken.id, "del_broken_file", blockedPath);
+  await pool.query(
+    `INSERT INTO uploaded_resumes (id, user_id, filename, mime_type, size, storage_path)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    ["del_broken_file", broken.id, "blocked.pdf", "application/pdf", 0, blockedPath],
+  );
   const brokenDelete = await api("DELETE", "/api/settings/account", undefined, { cookie: broken.cookie });
   check("storage failure returns 503", brokenDelete.status === 503, brokenDelete.text.slice(0, 300));
   const brokenRow = await pool.query("SELECT count(*)::int AS n FROM users WHERE id=$1", [broken.id]);
