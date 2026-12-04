@@ -3,10 +3,10 @@
 > Updated at every verified milestone. Another engineer should be able to reconstruct the whole session from this file plus `DEVELOPMENT_HANDOFF.md`.
 
 ## Current phase
-OPENCODE-003 — Real PostgreSQL E2E and account-deletion verification. E2E harness hardened, deletion scenarios added, CI service job added, error statuses corrected; local gates green.
+OPENCODE-004 — Harness-only E2E fix verified. CI run `47370081708` is fully green: both `check` and `e2e` jobs pass against the disposable postgres:16 service. PR #4 remains open and unmerged.
 
 ## Current task
-Publish the verified checkpoint and watch the CI `e2e` job to confirm a genuine real-database E2E pass; then report the exact result. Do not merge PR #4.
+Record the green CI evidence in the continuity documents and close out the milestone. No further application changes are required. Do not merge PR #4.
 
 ## Completed tasks
 1. Read-only reconciliation of both worktrees; full report in `RECONCILIATION_REPORT.md`.
@@ -24,7 +24,7 @@ Publish the verified checkpoint and watch the CI `e2e` job to confirm a genuine 
 
 ## Work in progress
 - Milestones 1 and 2 are committed, pushed, and under review in PR #4 (still open, not merged).
-- OPENCODE-003: all local gates pass; real-Postgres E2E can only run in CI (no local Docker/Postgres/WSL); commit/push and CI confirmation pending.
+- OPENCODE-003/004: all local gates pass; real-Postgres E2E passed in CI run `47370081708` (both jobs green). Two harness-only fixes were required after push: `8a543e1` (seed blocked storage path without harness EISDIR) and `c54c375` (avoid throttled fifth registration by reusing the `broken` survivor).
 
 ## Checkpoint (milestone 1)
 - **Branch:** `opencode/jobpilot-continuation-20261203` (tracking `origin/...`)
@@ -90,9 +90,9 @@ Milestone 3 additions:
 | `npm.cmd test` | 62 files passed / 2 skipped; **709 passed** / 14 skipped (723 total); 1.43s |
 | `npm.cmd run lint` | exit 0; 0 errors, 25 pre-existing warnings (unchanged) |
 | `npm.cmd run build` | PASS (exit 0); 61 static pages; 5 pre-existing warnings (unchanged) |
-| Real-Postgres E2E | Not runnable locally (`ECONNREFUSED 127.0.0.1:55432`); CI job added to provide it |
+| Real-Postgres E2E | **PASS in CI run `47370081708`** (`e2e` job, disposable postgres:16 service, 1m49s); not runnable locally (`ECONNREFUSED 127.0.0.1:55432`, no local Docker/Postgres/WSL) |
 
-Baseline was 706 passed / 720 total; after milestones 1–3: 709 passed / 723 total. No regressions.
+Baseline was 706 passed / 720 total; after milestones 1–3: 709 passed / 723 total. No regressions. CI run `47370081708`: `check` PASS (1m12s: typecheck, lint, npm test, build), `e2e` PASS (1m49s: npm ci, Playwright chromium install, npm run test:e2e). Only pre-existing annotations (Node 20 action deprecation, two no-img-element warnings, one react-hooks warning). Previous failures resolved: 47167094956/47167657110 (Docker bridge identity gate), 47168593860 (harness EISDIR seeding), 47368987497 (register rate-limit collision).
 
 ## Build results
 PASS. `/account-deletion` and `/download/android` are prerendered. Warnings are pre-existing (pdfjs-dist ESM externalization, dynamic filesystem access tracing in `db.ts`/`storage.ts`, deprecated `middleware` convention).
@@ -111,11 +111,11 @@ PASS. `/account-deletion` and `/download/android` are prerendered. Warnings are 
 - Account-deletion Stage G covers: happy path (cascade rows + storage files + session invalidation + cross-user isolation), unsafe reference → 503, storage failure → 503, DB lookup failure injection → 500, and documents that session-clear failure remains unit-covered.
 
 ## Remaining blockers
-- No local Docker/Podman/Postgres/psql/WSL distro is installed; real-Postgres E2E cannot be executed in this workspace without user authorization to install tooling. CI now provides the genuine E2E run.
+- No local Docker/Podman/Postgres/psql/WSL distro is installed; real-Postgres E2E cannot be executed in this workspace without user authorization to install tooling. CI has now provided the genuine E2E run (green).
 - No production deployment or production data work is authorized.
 
 ## Next recommended task
-Push the OPENCODE-003 checkpoint, confirm the CI `e2e` job passes against its disposable postgres:16 service, and report the exact run result. Keep PR #4 open and unmerged.
+Open-code review of PR #4 by the human reviewer; then merge or request changes. No further engineering task is required from this takeover unless the review raises one. Keep PR #4 open and unmerged until then.
 
 ## Tooling audit (OPENCODE-002)
 | Tool | Availability | Notes |
