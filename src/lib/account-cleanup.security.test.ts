@@ -14,6 +14,14 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/auth", () => ({
+  AuthError: class AuthError extends Error {
+    status: number;
+    constructor(message: string, status = 401) {
+      super(message);
+      this.name = "AuthError";
+      this.status = status;
+    }
+  },
   requireApiUser: mocks.requireApiUser,
   destroySession: mocks.destroySession,
 }));
@@ -94,14 +102,12 @@ describe("account cleanup — user-owned file removal", () => {
       "users/usr_1/cv/cv-2.docx",
     ]);
     const statements = mocks.dbRun.mock.calls.map((call) => String(call[0]));
-    expect(statements.some((s) => /DELETE FROM uploaded_resumes WHERE user_id = \?/.test(s))).toBe(true);
-    expect(statements.some((s) => /DELETE FROM resume_versions WHERE user_id = \?/.test(s))).toBe(true);
-    expect(statements.some((s) => /DELETE FROM application_documents/.test(s))).toBe(true);
-    expect(statements.some((s) => /UPDATE users SET deleted_at/.test(s))).toBe(true);
+    expect(statements).toEqual(["DELETE FROM users WHERE id = ?"]);
+    expect(mocks.dbRun.mock.calls[0][1]).toEqual([USER]);
     expect(mocks.destroySession).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps account deletion consistent when only some storage files fail", async () => {
+  it("keeps the account and metadata when any stored file fails to delete", async () => {
     seedRows({
       resumes: [
         { storage_path: "users/usr_1/cv/ok.pdf" },
@@ -116,20 +122,18 @@ describe("account cleanup — user-owned file removal", () => {
     const res = await DELETE();
     const body = await res.json();
 
-    expect(res.status).toBe(200);
-    expect(body.ok).toBe(true);
+    expect(res.status).toBe(503);
+    expect(body.error).toBe("Unable to delete stored documents. Please try again.");
     expect(JSON.stringify(body)).not.toContain("bucket-token-abc");
     expect(mocks.deleteFile).toHaveBeenCalledWith("users/usr_1/cv/ok.pdf");
     expect(mocks.deleteFile).toHaveBeenCalledWith("users/usr_1/cv/broken.pdf");
-    const statements = mocks.dbRun.mock.calls.map((call) => String(call[0]));
-    expect(statements.some((s) => /DELETE FROM uploaded_resumes WHERE user_id = \?/.test(s))).toBe(true);
-    expect(statements.some((s) => /UPDATE users SET deleted_at/.test(s))).toBe(true);
-    expect(mocks.destroySession).toHaveBeenCalledTimes(1);
+    expect(mocks.dbRun).not.toHaveBeenCalled();
+    expect(mocks.destroySession).not.toHaveBeenCalled();
     expect(mocks.consoleError).toHaveBeenCalled();
     expect(JSON.stringify(mocks.consoleError.mock.calls)).toContain("users/usr_1/cv/broken.pdf");
   });
 
-  it("never deletes files that are not owned by the authenticated user", async () => {
+  it("refuses to delete the account when any stored file reference is not owned", async () => {
     seedRows({
       resumes: [
         { storage_path: "users/usr_1/cv/own.pdf" },
@@ -143,9 +147,43 @@ describe("account cleanup — user-owned file removal", () => {
     });
 
     const res = await DELETE();
+    const body = await res.json();
+
+    expect(res.status).toBe(503);
+    expect(body.error).toBe("Unable to delete stored documents. Please try again.");
+    // Fail closed: not even the owned file is removed while a reference is unsafe.
+    expect(mocks.deleteFile).not.toHaveBeenCalled();
+    expect(mocks.dbRun).not.toHaveBeenCalled();
+    expect(mocks.destroySession).not.toHaveBeenCalled();
+    expect(mocks.consoleError).toHaveBeenCalled();
+    expect(JSON.stringify(mocks.consoleError.mock.calls)).toContain("users/usr_999/cv/someone-else.pdf");
+  });
+
+  it("ignores absent optional file references without failing closed", async () => {
+    seedRows({
+      resumes: [{ storage_path: "users/usr_1/cv/own.pdf" }],
+      versions: [{ file_pdf_path: null, file_docx_path: undefined }],
+      documents: [{ path: "" }],
+    });
+
+    const res = await DELETE();
 
     expect(res.status).toBe(200);
     expect(mocks.deleteFile).toHaveBeenCalledTimes(1);
     expect(mocks.deleteFile).toHaveBeenCalledWith("users/usr_1/cv/own.pdf");
+    expect(mocks.dbRun).toHaveBeenCalled();
+  });
+
+  it("still reports success when the session cannot be cleared after the row is deleted", async () => {
+    seedRows({ resumes: [{ storage_path: "users/usr_1/cv/own.pdf" }] });
+    mocks.destroySession.mockRejectedValueOnce(new Error("cookies are read-only: secret detail"));
+
+    const res = await DELETE();
+
+    expect(res.status).toBe(200);
+    expect(mocks.deleteFile).toHaveBeenCalledWith("users/usr_1/cv/own.pdf");
+    expect(mocks.dbRun).toHaveBeenCalledTimes(1);
+    expect(mocks.consoleError).toHaveBeenCalled();
+    expect(JSON.stringify(await res.json())).not.toContain("secret detail");
   });
 });

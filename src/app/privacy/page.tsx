@@ -35,7 +35,7 @@ const sections = [
     title: "Your controls",
     body: [
       "You can update your profile, upload or replace your CV, pause or stop automation, and manage every application yourself.",
-      "You can request deletion of your account and data by contacting us from your account email.",
+      "You can delete your account and associated data from Settings, or follow the public instructions on our account deletion page.",
     ],
   },
 ];
@@ -57,6 +57,9 @@ export default function PrivacyPage() {
             </section>
           ))}
         </div>
+        <p className="mt-10 border-t border-border pt-5 text-sm text-muted-foreground">
+          <Link className="underline underline-offset-4 hover:text-foreground" href="/account-deletion">Account deletion instructions</Link>
+        </p>
       </div>
     </main>
   );
