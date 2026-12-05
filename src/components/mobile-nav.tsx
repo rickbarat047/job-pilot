@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Building2,
+  Download,
   FileText,
   Kanban,
   LayoutDashboard,
@@ -35,6 +36,7 @@ const secondary = [
   { href: "/companies", label: "Companies", icon: Building2, hint: "Research employers" },
   { href: "/interviews", label: "Interviews", icon: Target, hint: "Prep and follow-ups" },
   { href: "/settings", label: "Settings", icon: Settings, hint: "Email, permissions and data" },
+  { href: "/download/android", label: "Android app", icon: Download, hint: "Install JobPilot on Android" },
 ];
 
 function isActive(pathname: string, href: string) {
