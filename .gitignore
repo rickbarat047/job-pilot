@@ -76,3 +76,16 @@ backups/
 *.age.sha256
 *.manifest.json
 
+# Android TWA build artifacts, local SDK config and signing material
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/captures/
+*.apk
+*.aab
+*.jks
+*.keystore
+*.pepk
+artifacts/android/
+

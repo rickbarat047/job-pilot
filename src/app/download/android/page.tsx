@@ -4,6 +4,13 @@ import { join } from "node:path";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Download, FileCheck2, Info, ShieldCheck, Smartphone } from "lucide-react";
+import {
+  androidVersionLabel,
+  parseAndroidRelease,
+  requiresLocalApk,
+  resolveAndroidDownloadUrl,
+  type AndroidRelease,
+} from "@/lib/android-release";
 
 export const metadata: Metadata = {
   title: "Download JobPilot for Android",
@@ -11,58 +18,49 @@ export const metadata: Metadata = {
   alternates: { canonical: "/download/android" },
 };
 
-const expectedPackageId = "ai.jobpilot.android";
+function allowedDownloadOrigins(): string[] {
+  const configured = process.env.ANDROID_DOWNLOAD_ALLOWED_ORIGINS;
+  const candidates = [
+    process.env.APP_URL,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
+    ...(configured ?? "").split(","),
+  ].filter((value): value is string => Boolean(value?.trim()));
 
-type AndroidRelease = {
-  status: "ready";
-  packageId: string;
-  fileName: string;
-  versionName: string;
-  versionCode: number;
-  minSdk: number;
-  sizeBytes: number;
-  sha256: string;
-  signerSha256: string;
-};
+  return candidates.flatMap((candidate) => {
+    try {
+      return [new URL(candidate.trim()).origin];
+    } catch {
+      return [];
+    }
+  });
+}
 
 async function getVerifiedRelease(): Promise<AndroidRelease | null> {
   const downloadsPath = join(process.cwd(), "public", "downloads");
   try {
-    const release = JSON.parse(
+    const raw: unknown = JSON.parse(
       await readFile(join(downloadsPath, "android-release.json"), "utf8"),
-    ) as Partial<AndroidRelease>;
-    const sha256 = release.sha256;
-    const signerSha256 = release.signerSha256;
-    const sizeBytes = release.sizeBytes;
-    if (
-      release.status !== "ready" ||
-      release.packageId !== expectedPackageId ||
-      typeof release.fileName !== "string" ||
-      !/^jobpilot-android-[1-9]\d*\.apk$/.test(release.fileName) ||
-      typeof release.versionName !== "string" ||
-      !/^[A-Za-z0-9][A-Za-z0-9.+-]*$/.test(release.versionName) ||
-      !Number.isInteger(release.versionCode) ||
-      !Number.isInteger(release.minSdk) ||
-      !Number.isInteger(sizeBytes) ||
-      typeof sha256 !== "string" ||
-      !/^[a-f0-9]{64}$/i.test(sha256) ||
-      typeof signerSha256 !== "string" ||
-      !/^[a-f0-9]{64}$/i.test(signerSha256)
-    ) {
-      return null;
-    }
+    );
+    const release = parseAndroidRelease(raw, {
+      allowedDownloadOrigins: allowedDownloadOrigins(),
+    });
+    if (!release) return null;
+
+    // GitHub Releases is the production APK host and is not committed to Git.
+    // Only the self-hosted fallback needs a locally staged APK checksum check.
+    if (!requiresLocalApk(release)) return release;
 
     const apkPath = join(downloadsPath, release.fileName);
     const [apkInfo, apkBytes] = await Promise.all([stat(apkPath), readFile(apkPath)]);
     const actualSha256 = createHash("sha256").update(apkBytes).digest("hex");
     if (
       !apkInfo.isFile() ||
-      apkInfo.size !== sizeBytes ||
-      actualSha256.toLowerCase() !== sha256.toLowerCase()
+      apkInfo.size !== release.sizeBytes ||
+      actualSha256.toLowerCase() !== release.sha256.toLowerCase()
     ) {
       return null;
     }
-    return release as AndroidRelease;
+    return release;
   } catch {
     return null;
   }
@@ -89,7 +87,7 @@ export default async function AndroidDownloadPage() {
             </div>
             <p className="mt-6 text-xs font-semibold uppercase tracking-[0.16em] text-primary">JobPilot for Android</p>
             <h1 className="mt-3 max-w-2xl font-display text-4xl font-semibold leading-tight tracking-[-0.03em] text-foreground sm:text-5xl">
-              Your next move, in your pocket.
+              Download JobPilot for Android
             </h1>
             <p className="mt-4 max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg">
               Explore matched opportunities, review role details, manage saved jobs, and prepare application drafts from the native Android app.
@@ -100,20 +98,22 @@ export default async function AndroidDownloadPage() {
             <div>
               <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
                 {release ? <FileCheck2 className="h-4 w-4 text-primary" aria-hidden="true" /> : <Info className="h-4 w-4 text-primary" aria-hidden="true" />}
-                {release ? `Version ${release.versionName}` : "Website install is being prepared"}
+                {release
+                  ? `Version ${release.versionName} (build ${release.versionCode})`
+                  : "Website install is being prepared"}
               </div>
               {release ? (
                 <>
                   <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                    Signed JobPilot installer · {formatSize(release.sizeBytes)} · Android 8.0 or later
+                    Signed JobPilot installer · {formatSize(release.sizeBytes)} · Android {androidVersionLabel(release.minSdk)} or later
                   </p>
                   <a
-                    href={`/downloads/${release.fileName}`}
+                    href={resolveAndroidDownloadUrl(release)}
                     download
                     className="mt-6 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground shadow-[0_14px_32px_-14px_color-mix(in_srgb,var(--primary)_60%,transparent)] transition-colors hover:bg-primary/90 sm:w-auto"
                   >
                     <Download className="h-4 w-4" aria-hidden="true" />
-                    Download Android app
+                    Download for Android
                   </a>
                 </>
               ) : (
@@ -135,6 +135,16 @@ export default async function AndroidDownloadPage() {
               </div>
               {release ? (
                 <dl className="mt-5 space-y-3 border-t border-border pt-4 text-xs">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <dt className="font-semibold text-foreground">Minimum Android</dt>
+                      <dd className="mt-1 text-muted-foreground">{androidVersionLabel(release.minSdk)} (API {release.minSdk})</dd>
+                    </div>
+                    <div>
+                      <dt className="font-semibold text-foreground">Released</dt>
+                      <dd className="mt-1 text-muted-foreground">{release.createdAtUtc ? new Date(release.createdAtUtc).toLocaleDateString("en-IN") : "Not recorded"}</dd>
+                    </div>
+                  </div>
                   <div>
                     <dt className="font-semibold text-foreground">APK SHA-256</dt>
                     <dd className="mt-1 break-all font-mono text-muted-foreground">{release.sha256.toLowerCase()}</dd>

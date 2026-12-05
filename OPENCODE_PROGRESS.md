@@ -142,3 +142,8 @@ No packages were installed, upgraded, or added. No production configuration was 
 - Durable: 21 × `task_plan.md`, 21 × `findings.md`, 21 × `progress.md` — historical engineering records; keep versioned.
 - Ephemeral: 20 × `.attestation`, 20 × `.mode`, 20 × `.nonce`, 20 × `.stop_blocks`, 1 × `.active_plan` — planning-tool state; should remain local via `.gitignore` going forward.
 - Nothing was deleted or removed. New planning state from this milestone is intentionally uncommitted/local, and the tracked `.planning/.active_plan` pointer was restored to its prior value so the toolkit commit excludes it.
+
+## JP-039C release progress (2026-12-05)
+
+- Owner-authorized release milestone: permanent keystore + RSA 2048/SHA256withRSA alias `jobpilot-release`, 10000-day validity, outside repo; passwords via hidden prompts only.
+- Signed APK verified and artifact checks passed; device release-AST installed and launched on disposable emulator; website loader now supports allowlisted external release URL with local-checksum fallback; scripts hardened; tests/typecheck/lint/build green; publish dry-run green; release not yet published, not yet committed/pushed, not deployed, no production change.
