@@ -58,7 +58,7 @@ Preserved all existing uncommitted PWA/push work; the TWA download work is addit
 - `src/app/page.tsx` nav and footer now say "Download for Android".
 - `android/app/build.gradle` reads release signing only from environment variables and signs the release build only when all four are present.
 - `scripts/android/build-release.ps1`, `generate-assetlinks.ps1` and `publish-release.ps1` provide the repeatable build → Asset Links → GitHub Releases → staging workflow. They fail closed, never print credentials, and do not deploy.
-- `docs/android-release.md` records exact owner steps and the current blocker: no release keystore/password/alias/fingerprint exists, so no signed APK, Asset Links file, stable URL or published release is claimed.
+- `docs/android-release.md` records exact owner steps. (Corrected by JP-040: the permanent owner-controlled release key now exists **outside the repository** at `%USERPROFILE%\.android\jobpilot-release-key.jks`, and the owner has confirmed a secure backup. This supersedes the earlier statement that no keystore existed.)
 - `.gitignore` excludes Android build artifacts, local SDK config, APK/AAB and keystore files.
 
 Verification to run before claiming completion: focused Vitest tests, `npm.cmd run typecheck`, full `npm.cmd test`, `npm.cmd run lint`, `npm.cmd run build`, and a debug Gradle build after the signing-config edit. Device testing was not verified if no running emulator/device was used. Do not stage or publish the PWA/Android work into the deployment PR.
@@ -84,4 +84,13 @@ Verification to run before claiming completion: focused Vitest tests, `npm.cmd r
 - Owner keystore backup confirmation: **received** ("Yes, backed up - publish now"). The keystore itself remains outside the repo and is never uploaded.
 - Curated source commit `957943b` is pushed on `opencode/jobpilot-android-twa-20261204`; PR #8 is open at https://github.com/rickbarat047/job-pilot/pull/8 with base `opencode/jobpilot-continuation-20261203`.
 - GitHub Release `android-v1`: **published** at https://github.com/rickbarat047/job-pilot/releases/tag/android-v1, tag target `11c1458`, asset `jobpilot-android-1.apk` (1,130,486 bytes, SHA-256 `777ba07a…fe985` independently re-downloaded and verified). Asset Links is **not deployed** and the website is **not deployed to Production**.
-- Remaining before production release: GitHub Release publication, website deploy (not authorized), `/api/health`, final E2E and full completion; PR #3 production blockers were not touched.
+- Remaining before production release: website deploy (not authorized), `/api/health`, final E2E and full completion; PR #3 production blockers were not touched. (Corrected by JP-040: GitHub Release publication is complete.)
+
+### Current Android release state (JP-039D/JP-040, 2026-12-05)
+
+- GitHub Release `android-v1` is **published** and the APK is publicly downloadable.
+- PR #8 is **open and unmerged** (base `opencode/jobpilot-continuation-20261203`).
+- Latest Android branch HEAD: `ca7fb8f`.
+- Website Production deployment: **not authorized and not completed**.
+- Asset Links deployment: **not done**.
+- Full TWA verification (full-screen mode, authentication, offline): **pending**.

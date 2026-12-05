@@ -23,12 +23,16 @@ thin, signed launcher. No native auth, duplicate database or fake APK is introdu
 - `public/.well-known/assetlinks.json` was generated locally with the correct relation
   (`delegate_permission/common.handle_all_urls`), namespace `android_app`, package
   `ai.jobpilot.android` and the certificate fingerprint above. It has **not** been deployed.
-- No GitHub Release, Vercel deployment or production change has been made yet. A verified staged
-  manifest now exists at `public/downloads/android-release.json` and points to the intended stable
-  GitHub Releases URL
+- The GitHub Release is **published**: `android-v1` at
+  https://github.com/rickbarat047/job-pilot/releases/tag/android-v1 hosts the APK publicly at
   `https://github.com/rickbarat047/job-pilot/releases/download/android-v1/jobpilot-android-1.apk`.
-  The website download page will show the verified CTA only when a release destination is staged and
-  deployed; it currently remains honest until that state is live.
+  The asset was independently re-downloaded (1,130,486 bytes, SHA-256
+  `777ba07a7ab7e34bc6c51d768332eae39f1ea0d6fc5ed495740b8d3ab32fe985`). A verified staged manifest
+  exists at `public/downloads/android-release.json` and points to that URL.
+- The website has **not** been deployed with this change, and the Asset Links file is not live on
+  Production. The Production download CTA therefore is not live yet: it appears only after the
+  website PR is merged and deployed, with
+  `ANDROID_DOWNLOAD_ALLOWED_ORIGINS=https://github.com` configured in the deployment environment.
 
 ### Release states (keep these separate)
 
