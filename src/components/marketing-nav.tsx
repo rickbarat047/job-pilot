@@ -27,7 +27,7 @@ export function MarketingNav({ links }: { links: MarketingLink[] }) {
   const closeMenu = () => setOpen(false);
 
   return (
-    <header className={\`jp-marketing-nav \${scrolled ? "is-scrolled" : ""}\`}>
+    <header className={scrolled ? "jp-marketing-nav is-scrolled" : "jp-marketing-nav"}>
       <div className="jp-marketing-nav__inner">
         <a href="#main" className="jp-brand" aria-label="JobPilot AI home" onClick={closeMenu}>
           <span className="jp-brand__mark" aria-hidden="true">J</span>
