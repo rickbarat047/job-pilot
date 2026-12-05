@@ -227,3 +227,32 @@ The website and authenticated application must share one brand language, but the
 The current theme provider defaults to light, and the app uses the same global semantic CSS variables as the public website. A website-first rollout must not accidentally leave the authenticated application half-restyled. Introduce the v2 brand primitives and scope the first implementation to the marketing shell, or deliberately coordinate a shared-token migration with the application-shell milestone. Do not silently switch global tokens and leave every app page in an unfinished intermediate state.
 
 No backend, authentication, database, job-discovery, CV-generation, automation or application-submission behaviour is part of this design-system change.
+
+
+### Semantic CSS variable mapping
+
+These are the semantic roles to map into the existing Tailwind v4 theme. The marketing implementation may scope these aliases on its root wrapper during the website-first rollout; the authenticated application adopts the same values in its later redesign.
+
+| Existing semantic variable | v2 dark value |
+|---|---:|
+| --background | #0A100D |
+| --foreground | #F1F3E8 |
+| --card | #111A15 |
+| --card-foreground | #F1F3E8 |
+| --popover | #17231C |
+| --popover-foreground | #F1F3E8 |
+| --primary | #D3ED77 |
+| --primary-foreground | #172015 |
+| --secondary | #1D2A22 |
+| --secondary-foreground | #F1F3E8 |
+| --muted | #17231C |
+| --muted-foreground | #B4BFB3 |
+| --accent | #173A30 |
+| --accent-foreground | #A0E8CC |
+| --destructive | #FF8178 |
+| --destructive-foreground | #1C0B0A |
+| --border | #26352C |
+| --input | #3B4C40 |
+| --ring | #D3ED77 |
+
+Keep additional brand primitives for Emerald (#4BC8A2), Momentum lime (#D3ED77), and their low-emphasis surface/text pairs. Components should consume semantic roles rather than these raw values.
