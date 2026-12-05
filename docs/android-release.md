@@ -33,7 +33,9 @@ thin, signed launcher. No native auth, duplicate database or fake APK is introdu
 ### Release states (keep these separate)
 
 - **Staged:** signed APK + `public/downloads/android-release.json` exist locally. Done.
-- **Published:** the `android-v1` GitHub Release exists with the verified APK asset. Pending.
+- **Published:** the `android-v1` GitHub Release exists with the verified APK asset at
+  https://github.com/rickbarat047/job-pilot/releases/tag/android-v1. Done; tag targets source commit
+  `11c1458`, asset size 1,130,486 bytes and SHA-256 independently re-downloaded and verified.
 - **Deployed:** the website serving the release manifest and Asset Links is live on Production.
   Not done and not authorized.
 - **TWA verified:** full-screen TWA mode confirmed against the live Asset Links. Not done; the

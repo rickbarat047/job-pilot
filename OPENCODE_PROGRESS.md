@@ -148,4 +148,4 @@ No packages were installed, upgraded, or added. No production configuration was 
 - Owner-authorized release milestone: permanent keystore + RSA 2048/SHA256withRSA alias `jobpilot-release`, 10000-day validity, outside repo; passwords via hidden prompts only.
 - Signed APK verified and artifact checks passed; device release-AST installed and launched on disposable emulator; website loader now supports allowlisted external release URL with local-checksum fallback; scripts hardened; tests/typecheck/lint/build green; publish dry-run green.
 - Curated commit `957943b` pushed; PR #8 open (base `opencode/jobpilot-continuation-20261203`); owner keystore backup confirmation received.
-- GitHub Release `android-v1` not yet published; Asset Links not deployed; website not deployed to Production; no production change.
+- GitHub Release `android-v1` published (tag target `11c1458`, asset 1,130,486 bytes, SHA-256 re-download verified); Asset Links not deployed; website not deployed to Production; no production change.
