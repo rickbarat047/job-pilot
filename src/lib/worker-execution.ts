@@ -185,7 +185,17 @@ export interface ExecutionReporterOptions {
   timeoutMs?: number;
   /** Receives only a sanitized category, never a raw error or message. */
   onError?: (category: ErrorCategory) => void;
+  /**
+   * Injectable delay for the bounded HTTP 409 correlation retry. Tests pass a
+   * recorder so no real time is spent waiting.
+   */
+  sleep?: (ms: number) => Promise<void>;
+  /** Total attempts, including the first, for HTTP 409 correlation failures. */
+  maxCorrelationRetries?: number;
 }
+
+const DEFAULT_MAX_CORRELATION_RETRIES = 3;
+const CORRELATION_RETRY_BASE_DELAY_MS = 250;
 
 /**
  * Create a best-effort reporter. `start` and `complete` always resolve: a
@@ -211,19 +221,36 @@ export function createExecutionReporter(options: ExecutionReporterOptions): Exec
   const env = options.env ?? process.env;
   const workflowRunId = sanitizeRunId(options.workflowRunId) ?? resolveWorkflowRunId(env);
   let startedAtMs: number | null = null;
+  const sleep: (ms: number) => Promise<void> =
+    typeof options.sleep === "function"
+      ? options.sleep
+      : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const correlationAttempts =
+    Number.isFinite(options.maxCorrelationRetries) && (options.maxCorrelationRetries as number) > 0
+      ? Math.floor(options.maxCorrelationRetries as number)
+      : DEFAULT_MAX_CORRELATION_RETRIES;
 
   async function post(body: ExecutionBody): Promise<void> {
     try {
-      const response = await fetchImpl(`${baseUrl}${endpoint}`, {
-        method: "POST",
-        headers: token
-          ? { "content-type": "application/json", "x-worker-token": token }
-          : { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!response || response.ok === false) {
+      for (let attempt = 0; attempt < correlationAttempts; attempt += 1) {
+        const response = await fetchImpl(`${baseUrl}${endpoint}`, {
+          method: "POST",
+          headers: token
+            ? { "content-type": "application/json", "x-worker-token": token }
+            : { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (response && response.ok !== false) return;
         const status = typeof response?.status === "number" ? response.status : 503;
+        // HTTP 409 means the run id has not been stored on the outbox row yet.
+        // Retry only this temporary correlation failure, with a bounded budget
+        // and capped backoff; every other failure is reported immediately.
+        if (status === 409 && attempt + 1 < correlationAttempts) {
+          await sleep(CORRELATION_RETRY_BASE_DELAY_MS * 2 ** attempt);
+          continue;
+        }
         options.onError?.(sanitizeErrorCategory({ status }));
+        return;
       }
     } catch (err) {
       // Only the category leaves this function; the caught error may contain a
