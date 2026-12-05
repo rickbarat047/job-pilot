@@ -112,23 +112,65 @@ A quiet, sticky header on the dark canvas. On scroll, introduce a subtle surface
 
 The header should be compact and stable. Do not make navigation compete visually with the hero.
 
-### Section 2 — Hero: “Your next opportunity. Already in motion.”
+### Section 2 — Hero: reference-led animated “opportunity crowd”
 
-Keep the existing brand line for continuity, but give it a stronger editorial treatment:
+**Primary interaction reference:** [Cold Email Crowd Hero by floo.design on 21st.dev](https://21st.dev/?preview=%2F%40floodesign%2Fcomponents%2Fcold-email-crowd-hero)  
+**Reference component page:** https://docs.21st.dev/%40floodesign/components/cold-email-crowd-hero
 
-- Eyebrow: a short, factual phrase explaining the product category or audience.
-- Headline: the existing line, set in the serif display face; use line breaks intentionally.
-- Supporting copy: explain discovery, tailored preparation and tracking, while making clear the user retains control.
+Use the reference's animated storytelling pattern as the centrepiece of JobPilot's homepage. This is not a request to build a cold-email product or copy its sales/outreach semantics. Translate the sequence into JobPilot's real career workflow.
+
+The reference describes a crowd moving past, one subject being singled out by a signal, an AI-generated first line typing in, an animated arc carrying a message, and a response returning. For JobPilot, reinterpret those beats as follows:
+
+| Reference beat | JobPilot interpretation |
+|---|---|
+| Moving crowd | A stream of opportunity cards representing roles moving through the discovery space |
+| Buying signal highlights one person | A profile-fit signal highlights one role because its skills, experience, education, location or preferences align |
+| AI first line types itself | A short, explicitly illustrative match explanation types in, showing why the opportunity is relevant |
+| Email flies along a glowing arc | The selected opportunity travels along the Momentum Line into a preparation/review panel |
+| Reply comes back | The sequence resolves at “Draft ready for your review” — never a fake employer response or an automatic submission |
+
+#### Hero copy and actions
+
+- Eyebrow: a factual statement about JobPilot as an AI career workspace for job seekers in India.
+- Headline: “Your next opportunity. Already in motion.”
+- Supporting copy: explain that JobPilot discovers relevant roles, helps prepare tailored materials and keeps the user in control.
 - Primary action: “Start your job search” → /register.
-- Secondary action: “Explore the product” → product showcase anchor.
-- Android action: “Download Android app” → /download/android. It may be visually quieter than the primary registration CTA but must remain visible at the first fold on common mobile widths or immediately below the primary actions.
-- Trust microcopy: approval-first, CV-true matching and user control. Avoid generic “AI-powered” filler.
+- Secondary action: “See how it works” → #how-it-works.
+- Android action: “Download Android app” → /download/android. Keep it discoverable in the first viewport or immediately below the primary actions.
+- Trust microcopy: approval-first, CV-true and user-controlled.
 
-Hero layout:
-- Desktop: editorial copy on the left, one integrated product composition on the right.
-- Mobile: copy and actions first; product preview follows.
-- Use generous negative space, a subtle spotlight or restrained graphic element, and a single Momentum Line detail.
-- Do not use floating blobs, decorative 3D objects or generic robot artwork.
+#### Motion storyboard
+
+1. **Opportunity field:** a small, composed crowd of role cards flows horizontally or diagonally through a deep pine-charcoal hero scene. Use layered depth, restrained movement and clear visual hierarchy. The role cards are the crowd; do not create a busy wall of tiny unreadable content.
+2. **Signal:** one opportunity slows and becomes the focal role. A restrained emerald/lime signal ring or scan marker identifies it. The effect should communicate relevance, not surveillance or urgency.
+3. **Match insight:** an inset panel appears beside the selected role. A concise match explanation types in, with a small “Illustrative match insight” label. Use factual dimensions such as skills, experience, education and location. Never show invented numeric match percentages or made-up claims as if they were live product results.
+4. **Preparation arc:** the selected role follows a luminous but restrained curved path along the Momentum Line into a “Prepare application” or “Your review” panel.
+5. **User control resolution:** the final state shows “Draft ready for your review”, with truthful document chips such as “Resume draft” and “Cover letter draft”, followed by a visible “Review before submitting” cue. The animation must stop here. Do not animate an email being sent, an employer reply, an interview offer or an application being submitted without explicit user approval.
+
+The animation is a product story, not a live-data claim. Keep all role names, employers, copy and sample details labelled as illustrative unless drawn from real, approved public product data.
+
+#### Composition and art direction
+
+- Desktop: an editorial headline and CTAs sit in a clear left column; the animated opportunity crowd occupies the right or lower-right area and can gently overlap the visual grid without overlapping essential text.
+- Wide desktop: the animation may use the full hero width below the nav, with headline/CTA anchored over a calm left-side negative-space zone.
+- Mobile: headline and actions appear first. The animation becomes a compact, simplified sequence underneath; no tiny cards, horizontal page overflow or essential content hidden behind the animation.
+- Background: own the dark canvas with the v2 pine-charcoal surfaces. Use emerald for active signals and lime only for the key highlighted role/action. No purple AI glow or large neon gradient.
+- Add subtle grain/grid/depth only when it improves legibility. Avoid decorative 3D models and remote media dependencies.
+- Keep the real product screenshot/showcase lower on the page as the next proof point. The animated hero should create interest; the product showcase should establish credibility.
+
+#### Motion and accessibility
+
+- Aim for a composed 6–9 second loop with a deliberate start, signal, typed insight, transfer and review-ready end state. The loop may reset only after a calm hold; it must not feel frantic.
+- Use the motion package for React only if the implementation needs it and the dependency is approved; avoid introducing a second animation system.
+- Prefer transforms and opacity. Avoid continuous layout/reflow animation and expensive canvas/WebGL unless a measured need exists.
+- Respect prefers-reduced-motion: render the same complete story as a static composition with all important labels visible.
+- Provide a useful static fallback while animation code loads or fails. Do not hide the hero text or product story until JavaScript executes.
+- Ensure the animation does not take pointer, keyboard or screen-reader focus. Decorative crowd elements should be hidden from assistive technology; meaningful actions and explanatory copy remain semantic HTML.
+- Keep the hero CTA links independent of the animated scene and fully usable at all widths.
+
+#### Source and implementation note
+
+The 21st.dev listing identifies this component as React/Tailwind, using the motion dependency, and lists an MIT licence. Its listing says the component source is available through a free account. The exact source code has not been inspected as part of this specification. Before using that source directly, retrieve it from the component page, inspect its files/dependencies and review how it handles accessibility, reduced motion, responsive layout and external assets. Otherwise, recreate the described interaction in JobPilot's own components and design tokens. Do not paste a third-party component into production without reviewing its source and build compatibility.
 
 ### Section 3 — Trust strip
 
