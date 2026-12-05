@@ -15,25 +15,25 @@
      limitations under the License.
 -->
 <resources>
-  
+
 
   <!--
     The "fullscreen" and "fullscreen-sticky" TWA manifest values correspond to "immersive" and "sticky-immersive"
     AndroidManifest values.
   -->
-  
+
     <string-array name="display_override">
-    
-      
+
+
         <item>immersive</item>
-      
-    
-      
+
+
+
         <item>standalone</item>
-      
-    
+
+
     </string-array>
-  
+
 
   <!--
     This variable below expresses the relationship between the app and the site,
@@ -49,6 +49,6 @@
             \"site\": \"https://jobpilot-ai-sand.vercel.app\"
         }
     }]
-    
-  </string>  
+
+  </string>
 </resources>

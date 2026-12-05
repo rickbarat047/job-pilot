@@ -71,7 +71,7 @@ Verification to run before claiming completion: focused Vitest tests, `npm.cmd r
 - `public/.well-known/assetlinks.json` was generated locally by `generate-assetlinks.ps1 -Apply` and validated (relation, namespace, package, fingerprint all correct). It has **not** been deployed.
 - `publish-release.ps1` dry-run confirmed the intended stable GitHub Releases URL without publishing: `https://github.com/rickbarat047/job-pilot/releases/download/android-v1/jobpilot-android-1.apk`.
 - All four `ANDROID_RELEASE_*` environment variables were cleared in the secure session's `finally` block; the agent shell shows them absent. No keystore was copied into the repo; `*.jks`/`*.keystore` and `artifacts/android/` are gitignored.
-- Still blocked by authorization: no GitHub Release, no `public/downloads/` staging, no Vercel deployment, no production change, no commit/push.
+- Historical blocker (superseded by JP-039C/JP-039D): at JP-039B time there was no GitHub Release, no `public/downloads/` staging, no Vercel deployment, no production change and no commit/push. The staged manifest and source commit now exist; see below.
 
 ### JP-039C — first public release and website integration (2026-12-05)
 
@@ -81,5 +81,7 @@ Verification to run before claiming completion: focused Vitest tests, `npm.cmd r
 - Device: disposable emulator `Medium_Phone_API_37.0`; release APK installed after uninstalling only `ai.jobpilot.android`; app opened production origin in Custom Tabs and rendered home content; Back returned to launcher; no launch errors; offline not explicitly verified; auth not tested; Custom Tabs used because production Asset Links was not yet deployed.
 - Scripts: `build-release.ps1` succeeded; `generate-assetlinks.ps1 -Apply` wrote validated JSON; `publish-release.ps1` dry-run exit 0 with stable URL; publish script hardened to verify existing release asset checksum and refuse overwrite. `publish-release.ps1 -Stage` generated `public/downloads/android-release.json` and local APK; APK remained gitignored.
 - Website: loader now accepts an allowlisted external `downloadUrl` and only requires a local APK checksum for self-hosted fallback; focused tests 14/14, typecheck/lint/build green; local prerender contained "Download JobPilot for Android".
-- Still blocked before publishing: owner backup confirmation for permanent keystore (required before `-Publish`).
-- Still blocked before production release: GitHub Release creation, curated source commit/push, website deploy, `/api/health`, final E2E and full completion; PR #3 production blockers were not touched.
+- Owner keystore backup confirmation: **received** ("Yes, backed up - publish now"). The keystore itself remains outside the repo and is never uploaded.
+- Curated source commit `957943b` is pushed on `opencode/jobpilot-android-twa-20261204`; PR #8 is open at https://github.com/rickbarat047/job-pilot/pull/8 with base `opencode/jobpilot-continuation-20261203`.
+- GitHub Release `android-v1`: **not yet published** as of JP-039C (JP-039D handles publication and tag-target verification). Asset Links is **not deployed** and the website is **not deployed to Production**.
+- Remaining before production release: GitHub Release publication, website deploy (not authorized), `/api/health`, final E2E and full completion; PR #3 production blockers were not touched.

@@ -72,17 +72,77 @@ if ($Publish) {
   $auth = & gh auth status 2>&1
   if ($LASTEXITCODE -ne 0) { throw "GitHub CLI is not authenticated. Run 'gh auth login' first." }
 
-  $existing = & gh release view $tag --repo $RepoSlug --json tagName 2>&1
-  if ($LASTEXITCODE -ne 0) {
-    & gh release create $tag $apkPath --repo $RepoSlug --title "JobPilot Android $($release.versionName)" --notes "Release-signed TWA APK. Verify signer SHA-256: $($release.signerSha256)"
-    if ($LASTEXITCODE -ne 0) { throw "gh release create failed." }
+  # The release tag must point at the pushed source commit, never at the
+  # repository's default branch. gh release create defaults a missing tag to
+  # the default branch, so --target is always supplied below.
+  $repoRoot = (& git -C $PSScriptRoot rev-parse --show-toplevel 2>&1 | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($repoRoot)) {
+    throw "Could not resolve the Git repository root."
+  }
+  $branch = (& git -C $repoRoot rev-parse --abbrev-ref HEAD 2>&1 | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0 -or $branch -eq "HEAD") {
+    throw "Publishing requires a named branch, not a detached HEAD."
+  }
+  $localCommit = (& git -C $repoRoot rev-parse HEAD 2>&1 | Out-String).Trim()
+  $remoteLine = & git -C $repoRoot ls-remote --heads origin $branch 2>&1
+  if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($remoteLine)) {
+    throw "Branch $branch is not pushed to origin."
+  }
+  $remoteCommit = (($remoteLine | Select-Object -First 1) -split "\s+")[0]
+  if ($localCommit -ne $remoteCommit) {
+    throw "Local HEAD ($localCommit) does not match origin/$branch ($remoteCommit). Push before publishing."
+  }
+  $sourceCommit = $localCommit
+  Write-Host "Release target commit: $sourceCommit ($branch)"
+
+  # Never move, delete or overwrite an existing tag. Resolve its commit and
+  # stop on any conflict with the intended release source commit.
+  $tagLines = & git -C $repoRoot ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}" 2>&1
+  if ($LASTEXITCODE -ne 0) { throw "Could not query remote tag $tag." }
+  $tagCommit = $null
+  foreach ($line in @($tagLines)) {
+    if ($line -match "refs/tags/$([regex]::Escape($tag))\^\{\}$") { $tagCommit = ($line -split "\s+")[0]; break }
+  }
+  if ($null -eq $tagCommit) {
+    foreach ($line in @($tagLines)) {
+      if ($line -match "refs/tags/$([regex]::Escape($tag))$") { $tagCommit = ($line -split "\s+")[0]; break }
+    }
+  }
+  if ($null -ne $tagCommit -and $tagCommit -ne $sourceCommit) {
+    throw "Tag $tag already points to $tagCommit, not the release source commit $sourceCommit. Refusing to move or overwrite it."
+  }
+
+  # Distinguish a genuinely missing release from auth/network/rate-limit errors.
+  $releaseJson = & gh release view $tag --repo $RepoSlug --json tagName,isDraft,assets 2>&1
+  $releaseExit = $LASTEXITCODE
+  $releaseExists = $false
+  if ($releaseExit -ne 0) {
+    $errText = ($releaseJson | Out-String).Trim()
+    if ($errText -match 'release not found|HTTP 404|Not Found') {
+      $releaseExists = $false
+    } else {
+      throw "Could not query release $tag (not treating this as 'missing'): $errText"
+    }
   } else {
+    $releaseExists = $true
+  }
+
+  if (-not $releaseExists) {
+    if ($null -ne $tagCommit) {
+      throw "Tag $tag exists at $tagCommit but no GitHub Release was found for it. Refusing to guess; resolve manually."
+    }
+    & gh release create $tag $apkPath --repo $RepoSlug --target $sourceCommit --title "JobPilot Android $($release.versionName)" --notes "Release-signed TWA APK. Verify signer SHA-256: $($release.signerSha256)"
+    if ($LASTEXITCODE -ne 0) { throw "gh release create failed." }
+    Write-Host "Created GitHub Release $tag targeting $sourceCommit."
+  } else {
+    $existing = $releaseJson | Out-String | ConvertFrom-Json
+    if ($existing.isDraft) { throw "Existing release $tag is a draft. Refusing to modify an unpublished draft." }
+    if ($null -ne $tagCommit -and $tagCommit -ne $sourceCommit) {
+      throw "Existing tag $tag points to $tagCommit, not the release source commit $sourceCommit."
+    }
     # Never overwrite an existing release asset. Download and compare it first;
     # only upload when the asset is absent, and stop on any checksum mismatch.
-    $assetsJson = & gh release view $tag --repo $RepoSlug --json assets 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "Could not read assets for existing release $tag." }
-    $assets = ($assetsJson | Out-String | ConvertFrom-Json).assets
-    $asset = @($assets) | Where-Object { $_.name -eq $release.fileName } | Select-Object -First 1
+    $asset = @($existing.assets) | Where-Object { $_.name -eq $release.fileName } | Select-Object -First 1
     if ($null -eq $asset) {
       & gh release upload $tag $apkPath --repo $RepoSlug
       if ($LASTEXITCODE -ne 0) { throw "gh release upload failed." }

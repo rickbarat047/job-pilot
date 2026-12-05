@@ -30,6 +30,17 @@ thin, signed launcher. No native auth, duplicate database or fake APK is introdu
   The website download page will show the verified CTA only when a release destination is staged and
   deployed; it currently remains honest until that state is live.
 
+### Release states (keep these separate)
+
+- **Staged:** signed APK + `public/downloads/android-release.json` exist locally. Done.
+- **Published:** the `android-v1` GitHub Release exists with the verified APK asset. Pending.
+- **Deployed:** the website serving the release manifest and Asset Links is live on Production.
+  Not done and not authorized.
+- **TWA verified:** full-screen TWA mode confirmed against the live Asset Links. Not done; the
+  emulator only verified launch, home rendering and Back in Custom Tabs.
+
+The owner has confirmed a secure backup of the permanent keystore exists outside the repository.
+
 Accurate minSdk note: the existing page previously said "Android 8.0 or later". The actual build
 uses minSdk 24, which is Android 7.0 (Nougat). The page now derives the label from the manifest.
 
@@ -63,8 +74,8 @@ uses minSdk 24, which is Android 7.0 (Nougat). The page now derives the label fr
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts/android/publish-release.ps1
    ```
-   Once the APK is signed and verified and the owner has made a secure backup of the permanent
-   keystore, stage locally and publish with the authenticated GitHub CLI:
+   Once the APK is signed and verified and the owner's keystore backup is confirmed, stage locally
+   and publish with the authenticated GitHub CLI:
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts/android/publish-release.ps1 -Stage -Publish
    ```
