@@ -17,9 +17,14 @@ export async function POST(request: Request) {
     const raw = (await request.json().catch(() => ({}))) as Record<string, unknown>;
     const body = buildExecutionBody(raw);
 
-    // A run id is the only safe correlation key. Without one, record nothing.
+    // A run id is the only safe correlation key. Without one, record nothing
+    // and report the failure so the worker does not mistake a silent drop for
+    // a persisted execution state.
     if (!body.workflowRunId) {
-      return NextResponse.json({ ok: true, updated: 0 });
+      return NextResponse.json(
+        { ok: false, updated: 0, error: "Workflow run id is required." },
+        { status: 422 },
+      );
     }
 
     const now = body.completedAt ?? body.startedAt ?? new Date().toISOString();
@@ -41,7 +46,17 @@ export async function POST(request: Request) {
       ],
     );
 
-    return NextResponse.json({ ok: true, updated: affectedRows(result) });
+    const updated = affectedRows(result);
+    // Zero matches means the run id was never stored on an outbox row. That
+    // is a correlation failure, not a successfully recorded execution.
+    if (updated === 0) {
+      return NextResponse.json(
+        { ok: false, updated: 0, error: "Workflow run was not found in the dispatch outbox." },
+        { status: 409 },
+      );
+    }
+
+    return NextResponse.json({ ok: true, updated });
   } catch {
     return NextResponse.json({ error: "Unable to record worker execution." }, { status: 400 });
   }
