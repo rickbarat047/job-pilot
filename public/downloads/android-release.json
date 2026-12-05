@@ -1,0 +1,14 @@
+{
+    "status":  "ready",
+    "packageId":  "ai.jobpilot.android",
+    "fileName":  "jobpilot-android-1.apk",
+    "versionName":  "1.0.0",
+    "versionCode":  1,
+    "minSdk":  24,
+    "targetSdk":  36,
+    "sizeBytes":  1130486,
+    "sha256":  "777ba07a7ab7e34bc6c51d768332eae39f1ea0d6fc5ed495740b8d3ab32fe985",
+    "signerSha256":  "28653b4dd4865ceeb370caeb76bab1870cc3c7a6b148daed1f87d52bba10541e",
+    "createdAtUtc":  "2026-12-05T16:26:10.9990142Z",
+    "downloadUrl":  "https://github.com/rickbarat047/job-pilot/releases/download/android-v1/jobpilot-android-1.apk"
+}
