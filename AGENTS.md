@@ -26,3 +26,10 @@ Usage guidelines:
 - For Next.js framework work, still read the relevant `node_modules/next/dist/docs/` guide first (the Next.js block above takes precedence).
 - Skills are instructions only; they do not change application behavior. Keep them updated when project conventions change.
 - Project skill IDs override global skills with the same ID; avoid creating duplicate IDs.
+
+## Android TWA download and release
+
+- The Android app is a Trusted Web Activity for `https://jobpilot-ai-sand.vercel.app/`; the website remains authoritative for auth/data/navigation. Do not duplicate native auth or user data.
+- `/download/android` and the "Download for Android" nav/footer entry are the only download entry points. The page shows a verified CTA only when a signed APK matches the pinned manifest; otherwise it shows an honest unavailable state.
+- Release steps, required owner-provided signing variables, Asset Links generation, GitHub Releases staging and security rules are in `docs/android-release.md`.
+- Never fabricate a signing fingerprint, download URL or release. Debug-signed APKs are not publishable. The permanent release keystore is owner-controlled **outside the repository** at `%USERPROFILE%\.android\jobpilot-release-key.jks`; it must never be copied into the repo or uploaded to GitHub.

@@ -1,0 +1,12 @@
+﻿{
+    "relation":  [
+                     "delegate_permission/common.handle_all_urls"
+                 ],
+    "target":  {
+                   "namespace":  "android_app",
+                   "package_name":  "ai.jobpilot.android",
+                   "sha256_cert_fingerprints":  [
+                                                    "28653B4DD4865CEEB370CAEB76BAB1870CC3C7A6B148DAED1F87D52BBA10541E"
+                                                ]
+               }
+}
