@@ -24,11 +24,15 @@ The experience should feel like a capable career partner, not a generic chatbot,
 - **Human:** editorial typography, warm language and calm pacing.
 - **Capable:** precise, well-structured product interfaces.
 
-### Signature idea: The Momentum Line
+### Signature idea: The Opportunity Signal
 
-A thin, continuous path connecting distinct progress nodes. It represents a job seeker's journey from profile to discovery, preparation, approval and follow-through.
+JobPilot's recognisable visual signature is a signal moving through a field of opportunities.
 
-Use it as a recognisable visual signature in the homepage process section, selected progress indicators and onboarding moments. It should not become a universal decoration, a loading spinner, a fake chart or a replacement for real status information.
+A calm crowd of opportunity cards flows through the hero; one relevant role is highlighted, an AI match explanation types in, and the opportunity travels along the Momentum Line into a review-ready state. This is the website's primary storytelling moment and is inspired by the interaction pattern in [Cold Email Crowd Hero by floo.design on 21st.dev](https://21st.dev/?preview=%2F%40floodesign%2Fcomponents%2Fcold-email-crowd-hero).
+
+Translate the original sales/outreach semantics into the career workflow. The visual signal means “this role may fit your profile”, not a lead/buying signal. The animated transfer ends at “Draft ready for your review”, never at an automatic submission or fictitious employer reply.
+
+The Momentum Line remains the supporting visual language for the workflow further down the page. Use it in progress and process storytelling, not as a universal decoration, fake chart or loading spinner.
 
 ### Brand voice
 
