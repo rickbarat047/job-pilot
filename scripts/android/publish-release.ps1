@@ -69,6 +69,12 @@ $gh = Get-Command gh -ErrorAction SilentlyContinue
 if ($null -eq $gh) { throw "GitHub CLI (gh) is required for staging or publishing." }
 
 if ($Publish) {
+  # Native stderr (for example gh's "release not found") must not terminate the
+  # script under Windows PowerShell 5.1. Every native call below is checked
+  # explicitly via $LASTEXITCODE; validation failures use throw.
+  $previousEap = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
   $auth = & gh auth status 2>&1
   if ($LASTEXITCODE -ne 0) { throw "GitHub CLI is not authenticated. Run 'gh auth login' first." }
 
@@ -162,6 +168,9 @@ if ($Publish) {
         Remove-Item -LiteralPath $verifyDir -Recurse -Force -ErrorAction SilentlyContinue
       }
     }
+  }
+  } finally {
+    $ErrorActionPreference = $previousEap
   }
 }
 
