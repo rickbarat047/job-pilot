@@ -2,7 +2,7 @@ import Link from "next/link";
 import { MarketingNav } from "@/components/marketing-nav";
 import { Reveal } from "@/components/reveal";
 import {
-  Search, Target, ShieldCheck, FileText, Bot, Sparkles, ArrowRight, CheckCircle2,
+  Search, Target, ShieldCheck, FileText, Bot, Sparkles, ArrowRight, CheckCircle2, Download,
   Building2, Lock, Eye, Mic, BookOpenText, MessagesSquare, PenLine,
 } from "lucide-react";
 
@@ -109,6 +109,10 @@ export default function LandingPage() {
             <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
               <Link href="/register" className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-medium text-primary-foreground shadow-[0_14px_32px_-14px_color-mix(in_srgb,var(--primary)_60%,transparent)] transition-all hover:bg-primary/90 active:scale-[0.98] sm:w-auto">
                 Start your job search <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+              <Link href="/download/android" className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-primary/30 bg-primary/5 px-6 text-sm font-semibold text-primary transition-colors hover:bg-primary/10 active:scale-[0.98] sm:w-auto">
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Download Android app
               </Link>
               <a href="#how-it-works" className="inline-flex h-12 w-full items-center justify-center rounded-xl border border-border bg-card px-6 text-sm font-medium text-foreground transition-all hover:bg-muted active:scale-[0.98] sm:w-auto">
                 Explore how it works
