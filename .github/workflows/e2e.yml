@@ -35,6 +35,9 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
+      # Explicit marker and a narrowly named database are required before the
+      # runner is allowed to TRUNCATE anything.
+      E2E_SAFETY_MARKER: jobpilot-e2e-disposable
       PGHOST: 127.0.0.1
       PGPORT: 5432
       PGUSER: postgres
