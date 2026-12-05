@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, Moon, Search, Settings, Sun, LogOut } from "lucide-react";
+import { Bell, Download, Moon, Search, Settings, Sun, LogOut } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Avatar } from "@/components/ui/avatar";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -60,6 +60,18 @@ export function Topbar({ name, email }: { name: string; email: string }) {
       </form>
 
       <div className="ml-auto flex items-center gap-1 sm:gap-2">
+        <Link
+          href="/download/android"
+          aria-label="Download JobPilot for Android"
+          title="Download JobPilot for Android"
+          className={cn(
+            buttonVariants({ variant: "outline", size: "sm" }),
+            "h-9 w-9 shrink-0 border-primary/30 bg-primary/5 p-0 text-primary hover:bg-primary/10 hover:text-primary min-[420px]:w-auto min-[420px]:gap-2 min-[420px]:px-3",
+          )}
+        >
+          <Download className="h-4 w-4" aria-hidden="true" />
+          <span className="hidden min-[420px]:inline">Android app</span>
+        </Link>
         <Link
           href="/dashboard#activity"
           aria-label="View recent activity"
