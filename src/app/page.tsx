@@ -1,6 +1,5 @@
 import Link from "next/link";
 import {
-  ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
   BookOpenText,
@@ -14,7 +13,6 @@ import {
   Search,
   ShieldCheck,
   Smartphone,
-  Sparkles,
   Target,
 } from "lucide-react";
 import { MarketingNav } from "@/components/marketing-nav";
@@ -123,42 +121,7 @@ export default function LandingPage() {
     <main id="main" className="marketing-theme min-h-dvh overflow-hidden">
       <MarketingNav links={navLinks} />
 
-      <section className="jp-hero-section" aria-labelledby="hero-heading">
-        <div className="jp-container jp-hero-grid">
-          <div className="jp-hero-copy">
-            <p className="jp-kicker">
-              <span className="jp-kicker__spark"><Sparkles className="h-3.5 w-3.5" aria-hidden="true" /></span>
-              A calmer way to move your career forward
-            </p>
-            <h1 id="hero-heading">
-              Your next move.
-              <span>Already in motion.</span>
-            </h1>
-            <p className="jp-hero-description">
-              Find relevant opportunities, prepare thoughtful applications and manage your job search with an assistant that keeps you in control.
-            </p>
-            <div className="jp-hero-actions">
-              <Link href="/register" className="jp-button jp-button--primary">
-                Start your job search <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-              </Link>
-              <Link href="/download/android" className="jp-button jp-button--secondary">
-                <Download className="h-4 w-4" aria-hidden="true" /> Get the Android app
-              </Link>
-            </div>
-            <div className="jp-hero-footnote">
-              <span><CheckCircle2 aria-hidden="true" /> No fabricated experience</span>
-              <span><CheckCircle2 aria-hidden="true" /> Your approval comes first</span>
-            </div>
-          </div>
-
-          <div className="jp-hero-visual">
-            <OpportunitySignalHero />
-          </div>
-        </div>
-        <div className="jp-hero-bottomline" aria-hidden="true">
-          <span>Find clarity in the search</span><ArrowDownRight className="h-4 w-4" /><span>Keep your next step moving</span>
-        </div>
-      </section>
+      <OpportunitySignalHero />
 
       <section id="principles" className="jp-trust-strip" aria-label="JobPilot principles">
         <div className="jp-container jp-trust-grid">
