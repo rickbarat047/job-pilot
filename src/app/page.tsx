@@ -160,7 +160,7 @@ export default function LandingPage() {
         </div>
       </section>
 
-      <section id="product" className="jp-trust-strip" aria-label="JobPilot principles">
+      <section id="principles" className="jp-trust-strip" aria-label="JobPilot principles">
         <div className="jp-container jp-trust-grid">
           {trustItems.map((item, index) => (
             <div className="jp-trust-item" key={item.title}>
@@ -174,7 +174,7 @@ export default function LandingPage() {
         </div>
       </section>
 
-      <section className="jp-product-section">
+      <section id="product" className="jp-product-section">
         <div className="jp-container jp-product-grid">
           <div className="jp-section-copy">
             <SectionLabel>The product</SectionLabel>
