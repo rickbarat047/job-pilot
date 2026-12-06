@@ -69,7 +69,7 @@ const OPPORTUNITIES: Opportunity[] = [
   },
 ];
 
-const OFFER_LANE_TOPS = [14, 70, 126, 182] as const;
+const OFFER_LANE_TOPS = [56, 112, 168, 224] as const;
 const OFFER_CARD_OFFSET = 52;
 
 type Person = {
