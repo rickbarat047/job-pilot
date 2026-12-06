@@ -227,10 +227,13 @@ export function OpportunitySignalHero() {
       person.state = "walking";
       person.el.classList.remove("is-selected");
       person.image.src = PEOPLE[(random() * PEOPLE.length) | 0];
-      person.image.style.filter =
-        "blur(" + ((1 - person.depth) * 0.75).toFixed(2) + "px) brightness(" +
-        (0.68 + person.depth * 0.32).toFixed(2) + ") saturate(" +
-        (0.65 + person.depth * 0.35).toFixed(2) + ")";
+      // Mobile browsers can leave colored raster seams when SVG images are
+      // repeatedly transformed with CSS filters. Keep the depth treatment on desktop.
+      person.image.style.filter = smallScreen()
+        ? "none"
+        : "blur(" + ((1 - person.depth) * 0.75).toFixed(2) + "px) brightness(" +
+          (0.68 + person.depth * 0.32).toFixed(2) + ") saturate(" +
+          (0.65 + person.depth * 0.35).toFixed(2) + ")";
       person.image.style.transform = "scaleX(" + person.direction + ")";
     };
 
@@ -245,9 +248,10 @@ export function OpportunitySignalHero() {
       const y = person.groundY - person.height + person.bob;
       const lean = featured || person.state === "selected" ? 0 : walk * 0.65;
 
-      person.el.style.transform =
-        "translate3d(" + x.toFixed(1) + "px, " + y.toFixed(1) +
-        "px, 0) rotate(" + lean.toFixed(2) + "deg)";
+      const translation = smallScreen()
+        ? "translate(" + x.toFixed(1) + "px, " + y.toFixed(1) + "px)"
+        : "translate3d(" + x.toFixed(1) + "px, " + y.toFixed(1) + "px, 0)";
+      person.el.style.transform = translation + " rotate(" + lean.toFixed(2) + "deg)";
     };
 
     const resize = () => {
@@ -373,7 +377,9 @@ export function OpportunitySignalHero() {
       person.state = "selected";
       person.el.classList.add("is-selected");
       person.el.style.zIndex = "126";
-      person.image.style.filter = "drop-shadow(0 0 13px rgba(75, 200, 162, 0.56))";
+      person.image.style.filter = smallScreen()
+        ? "none"
+        : "drop-shadow(0 0 13px rgba(75, 200, 162, 0.56))";
 
       active = { person, startedAt: now };
       nextSignalAt = now + 8.25;
@@ -432,10 +438,11 @@ export function OpportunitySignalHero() {
           active.person.state = "walking";
           active.person.el.classList.remove("is-selected");
           active.person.el.style.zIndex = String(88 + active.person.offerIndex);
-          active.person.image.style.filter =
-            "blur(" + ((1 - active.person.depth) * 0.75).toFixed(2) + "px) brightness(" +
-            (0.68 + active.person.depth * 0.32).toFixed(2) + ") saturate(" +
-            (0.65 + active.person.depth * 0.35).toFixed(2) + ")";
+          active.person.image.style.filter = smallScreen()
+            ? "none"
+            : "blur(" + ((1 - active.person.depth) * 0.75).toFixed(2) + "px) brightness(" +
+              (0.68 + active.person.depth * 0.32).toFixed(2) + ") saturate(" +
+              (0.65 + active.person.depth * 0.35).toFixed(2) + ")";
           active = null;
           setVisible(review, false);
         }
