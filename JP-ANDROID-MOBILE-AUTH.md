@@ -13,8 +13,19 @@ protection unchanged; this is an additive, bearer-token flow.
 - **Rotating refresh tokens.** Default 30 days (`MOBILE_REFRESH_TOKEN_TTL_DAYS`).
   Each refresh replaces the token row atomically (`replaced_by`/`revoked_at`
   conditional update).
-- **Reuse detection.** Presenting an already-rotated or revoked refresh token is
-  treated as theft: the whole device session and all its tokens are revoked.
+- **Reuse detection with a concurrency grace window.** Presenting an
+  already-rotated or revoked refresh token revokes the whole device session
+  *unless* the replacement happened within `MOBILE_REFRESH_REUSE_GRACE_SECONDS`
+  (default 60). Inside that window the API returns `409` so an ambiguous network
+  retry or concurrent refresh can retry with the latest token instead of losing
+  the session. This does not weaken theft detection: replay after the window
+  still revokes.
+- **Transactional rotation.** Consuming the old refresh token, inserting the
+  replacement access/refresh tokens and updating device activity run in one
+  database transaction; any failure rolls back the complete rotation.
+- **Timestamp normalization.** PostgreSQL returns `TIMESTAMPTZ` as JavaScript
+  `Date` objects while SQLite returns ISO strings; expiry checks normalize both
+  and treat unparseable values as expired.
 - **No browser Origin requirement.** Native clients send
   `Authorization: Bearer <access token>` and no cookie. `requireApiUser()` and
   the CSRF middleware recognize that header; cookie-authenticated browser writes
@@ -64,7 +75,8 @@ Rate limit: 5 per 15 minutes per IP.
 Rate limit: 30 per 15 minutes per IP.
 
 - `200` → `{ sessionId, accessToken, refreshToken, accessExpiresAt, refreshExpiresAt }`
-- `401` unknown, expired, reused or revoked token (the session is revoked on reuse/expiry)
+- `401` unknown, expired, reused or revoked token (the session is revoked on reuse after the grace window or on expiry)
+- `409` the token was just rotated by a concurrent request; retry with the latest refresh token
 - `400` invalid input · `429` · `503`
 
 ### POST `/logout`  `Authorization: Bearer …`
@@ -98,13 +110,14 @@ accept the same bearer token through `requireApiUser()` with no route changes.
 | `mobile_tokens` | `id`, `session_id`, `user_id`, `kind` (`access`/`refresh`), `token_hash` (unique), `expires_at`, `created_at`, `revoked_at`, `replaced_by` |
 
 - SQLite: `src/lib/schema.ts` (created at startup).
-- PostgreSQL: `supabase/migrations/0008_mobile_auth.sql`.
-- RLS: `supabase/migrations/0009_mobile_auth_rls.sql` enables default-deny and
+- PostgreSQL: `supabase/migrations/0010_mobile_auth.sql`.
+- RLS: `supabase/migrations/0011_mobile_auth_rls.sql` enables default-deny and
   revokes `anon`/`authenticated`; only the server (table owner) reaches them.
-- E2E applies `0008_mobile_auth.sql` to the disposable database.
+- E2E applies `0010_mobile_auth.sql` to the disposable database.
 
-**Migration numbering risk:** the uncommitted push-notification work in another
-worktree also uses `0008`/`0009`. Whichever branch merges second must renumber.
+**Migration numbering:** the uncommitted push-notification work also claims
+`0008`/`0009`, so mobile auth uses `0010`/`0011` to avoid a collision regardless
+of merge order. Renumbering was done on the mobile-auth branch before merge.
 
 ## Android client guidance
 
@@ -122,6 +135,8 @@ worktree also uses `0008`/`0009`. Whichever branch merges second must renumber.
 |---|---|---|
 | `MOBILE_ACCESS_TOKEN_TTL_MINUTES` | `15` | Access token lifetime |
 | `MOBILE_REFRESH_TOKEN_TTL_DAYS` | `30` | Refresh token lifetime |
+| `MOBILE_REFRESH_REUSE_GRACE_SECONDS` | `60` | Ambiguous-retry window before replay is treated as theft |
+| `MOBILE_AUTH_TEST_DATABASE_URL` | unset | Opt-in loopback PostgreSQL RLS integration test |
 
 No new secrets are required.
 

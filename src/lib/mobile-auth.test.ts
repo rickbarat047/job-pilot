@@ -3,13 +3,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
   let counter = 0;
+  const get = vi.fn();
+  const run = vi.fn();
+  const all = vi.fn();
   return {
-    get: vi.fn(),
-    run: vi.fn(),
-    all: vi.fn(),
+    get,
+    run,
+    all,
     newId: vi.fn((prefix = "id") => `${prefix}-${++counter}`),
     nowIso: vi.fn(() => "2026-01-01T00:00:00.000Z"),
     affectedRows: vi.fn((result: { changes?: number; rowCount?: number } | undefined) => result?.changes ?? result?.rowCount ?? 0),
+    transaction: vi.fn(async (fn: (db: { run: typeof run; get: typeof get; all: typeof all }) => Promise<unknown>) => fn({ run, get, all })),
   };
 });
 
@@ -19,11 +23,13 @@ import {
   authenticateMobileToken,
   constantTimeHashEqual,
   createMobileSession,
+  isExpired,
   MobileAuthError,
   parseBearerToken,
   refreshMobileSession,
   revokeMobileSession,
   listMobileSessions,
+  timestampMs,
 } from "./mobile-auth";
 
 function sha256(value: string): string {
@@ -132,6 +138,7 @@ describe("refresh token rotation", () => {
     const conditional = mocks.run.mock.calls.find((call) => String(call[0]).includes("replaced_by = ?"));
     expect(conditional).toBeDefined();
     expect(conditional![1][2]).toBe("mtk-old");
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
     expect(allRunParams()).not.toContain("jpr_valid");
   });
 
@@ -153,12 +160,44 @@ describe("refresh token rotation", () => {
     expect(mocks.run.mock.calls.some((call) => String(call[0]).includes("UPDATE mobile_device_sessions SET revoked_at"))).toBe(true);
   });
 
-  it("revokes the session when a concurrent rotation wins the race", async () => {
-    mocks.get.mockResolvedValueOnce(REFRESH_ROW).mockResolvedValueOnce({ id: "mds-1" });
+  it("keeps the session when a concurrent rotation loses the race within the grace window", async () => {
+    mocks.get
+      .mockResolvedValueOnce(REFRESH_ROW)
+      .mockResolvedValueOnce({ id: "mds-1" })
+      .mockResolvedValueOnce({ ...REFRESH_ROW, replaced_by: "mtk-winner", revoked_at: new Date().toISOString() });
     mocks.run.mockResolvedValueOnce({ changes: 0 });
 
-    await expect(refreshMobileSession("jpr_race")).rejects.toBeInstanceOf(MobileAuthError);
+    await expect(refreshMobileSession("jpr_race")).rejects.toMatchObject({ status: 409 });
+    expect(mocks.run.mock.calls.some((call) => String(call[0]).includes("UPDATE mobile_device_sessions SET revoked_at"))).toBe(false);
+  });
+
+  it("revokes the session when a concurrent rotation conflicts outside the grace window", async () => {
+    mocks.get
+      .mockResolvedValueOnce(REFRESH_ROW)
+      .mockResolvedValueOnce({ id: "mds-1" })
+      .mockResolvedValueOnce({ ...REFRESH_ROW, replaced_by: "mtk-winner", revoked_at: "2026-01-01T00:00:00.000Z" });
+    mocks.run.mockResolvedValueOnce({ changes: 0 });
+
+    await expect(refreshMobileSession("jpr_race_old")).rejects.toMatchObject({ status: 401 });
     expect(mocks.run.mock.calls.some((call) => String(call[0]).includes("UPDATE mobile_device_sessions SET revoked_at"))).toBe(true);
+  });
+
+  it("does not revoke the session when a storage failure rolls back the rotation", async () => {
+    mocks.get.mockResolvedValueOnce(REFRESH_ROW).mockResolvedValueOnce({ id: "mds-1" });
+    mocks.run
+      .mockResolvedValueOnce({ changes: 1 })
+      .mockRejectedValueOnce(new Error("insert failed"));
+
+    await expect(refreshMobileSession("jpr_db_failure")).rejects.toThrow("insert failed");
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.run.mock.calls.some((call) => String(call[0]).includes("UPDATE mobile_device_sessions SET revoked_at"))).toBe(false);
+  });
+
+  it("treats replay within the grace window as an ambiguous retry, not theft", async () => {
+    mocks.get.mockResolvedValueOnce({ ...REFRESH_ROW, replaced_by: "mtk-next", revoked_at: new Date().toISOString() });
+
+    await expect(refreshMobileSession("jpr_retry")).rejects.toMatchObject({ status: 409 });
+    expect(mocks.run.mock.calls.some((call) => String(call[0]).includes("UPDATE mobile_device_sessions SET revoked_at"))).toBe(false);
   });
 
   it("rejects unknown or malformed refresh tokens", async () => {
@@ -193,5 +232,38 @@ describe("device session management", () => {
       { id: "mds-1", deviceName: "Pixel", createdAt: "c1", lastSeenAt: "l1", current: false },
       { id: "mds-2", deviceName: "Tablet", createdAt: "c2", lastSeenAt: "l2", current: true },
     ]);
+  });
+});
+
+describe("timestamp normalization (PostgreSQL Date vs SQLite string)", () => {
+  it("parses ISO strings and Date objects identically", () => {
+    const iso = "2030-01-01T00:00:00.000Z";
+    expect(timestampMs(iso)).toBe(Date.parse(iso));
+    expect(timestampMs(new Date(iso))).toBe(Date.parse(iso));
+  });
+
+  it("treats unparseable or missing values as expired", () => {
+    expect(timestampMs("not-a-date")).toBe(0);
+    expect(timestampMs(null)).toBe(0);
+    expect(isExpired("garbage")).toBe(true);
+  });
+
+  it("rejects an expired PostgreSQL Date refresh token", async () => {
+    mocks.get.mockResolvedValueOnce({ ...REFRESH_ROW, expires_at: new Date("2000-01-01T00:00:00.000Z") });
+    await expect(refreshMobileSession("jpr_pg_expired")).rejects.toBeInstanceOf(MobileAuthError);
+    expect(mocks.run.mock.calls.some((call) => String(call[0]).includes("UPDATE mobile_device_sessions SET revoked_at"))).toBe(true);
+  });
+
+  it("accepts a future PostgreSQL Date expiry", async () => {
+    mocks.get
+      .mockResolvedValueOnce({ ...REFRESH_ROW, expires_at: new Date(Date.now() + 86_400_000) })
+      .mockResolvedValueOnce({ id: "mds-1" });
+    const pair = await refreshMobileSession("jpr_pg_future");
+    expect(pair.accessToken).toMatch(/^jpa_/);
+  });
+
+  it("rejects an expired SQLite string refresh token", async () => {
+    mocks.get.mockResolvedValueOnce({ ...REFRESH_ROW, expires_at: "2000-01-01T00:00:00.000Z" });
+    await expect(refreshMobileSession("jpr_sqlite_expired")).rejects.toBeInstanceOf(MobileAuthError);
   });
 });

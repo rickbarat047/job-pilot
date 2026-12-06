@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 
 const root = process.cwd();
 const sqliteSchema = readFileSync(join(root, "src/lib/schema.ts"), "utf8");
-const pgMigration = readFileSync(join(root, "supabase/migrations/0008_mobile_auth.sql"), "utf8");
-const rlsMigration = readFileSync(join(root, "supabase/migrations/0009_mobile_auth_rls.sql"), "utf8");
+const pgMigration = readFileSync(join(root, "supabase/migrations/0010_mobile_auth.sql"), "utf8");
+const rlsMigration = readFileSync(join(root, "supabase/migrations/0011_mobile_auth_rls.sql"), "utf8");
 
 describe("mobile auth schema compatibility", () => {
   it.each(["mobile_device_sessions", "mobile_tokens"])("defines %s for SQLite and PostgreSQL", (table) => {

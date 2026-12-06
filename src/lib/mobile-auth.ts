@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { affectedRows, all, get, newId, nowIso, run } from "./db";
+import { affectedRows, all, get, newId, nowIso, run, transaction, type DbClient } from "./db";
 
 /**
  * Native mobile authentication (JP-ANDROID-NATIVE-002).
@@ -20,6 +20,12 @@ function positiveInt(value: string | undefined, fallback: number): number {
 
 export const MOBILE_ACCESS_TTL_MINUTES = positiveInt(process.env.MOBILE_ACCESS_TOKEN_TTL_MINUTES, 15);
 export const MOBILE_REFRESH_TTL_DAYS = positiveInt(process.env.MOBILE_REFRESH_TOKEN_TTL_DAYS, 30);
+/**
+ * Concurrent/replayed refresh tokens replaced within this window are treated
+ * as an ambiguous retry (409, session kept) instead of theft. Reuse after the
+ * window revokes the device session.
+ */
+export const MOBILE_REFRESH_REUSE_GRACE_SECONDS = positiveInt(process.env.MOBILE_REFRESH_REUSE_GRACE_SECONDS, 60);
 
 export class MobileAuthError extends Error {
   status: number;
@@ -64,10 +70,29 @@ type TokenRow = {
   session_id: string;
   user_id: string;
   kind: string;
-  expires_at: string;
-  revoked_at: string | null;
+  expires_at: string | Date;
+  revoked_at: string | Date | null;
   replaced_by: string | null;
 };
+
+/**
+ * node-postgres returns TIMESTAMPTZ columns as JavaScript Date objects, while
+ * SQLite returns ISO strings. Normalize both and treat unparseable values as
+ * already expired (fail closed).
+ */
+export function timestampMs(value: string | Date | null | undefined): number {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  }
+  return 0;
+}
+
+export function isExpired(expiresAt: string | Date, nowMs = Date.now()): boolean {
+  const expiresMs = timestampMs(expiresAt);
+  return expiresMs === 0 || expiresMs <= nowMs;
+}
 
 function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -99,7 +124,7 @@ export function parseBearerToken(header: string | null): string | null {
   return match ? match[1] : null;
 }
 
-async function insertToken(input: {
+async function insertToken(client: Pick<DbClient, "run">, input: {
   sessionId: string;
   userId: string;
   kind: "access" | "refresh";
@@ -107,7 +132,7 @@ async function insertToken(input: {
   expiresAt: string;
 }): Promise<string> {
   const id = newId("mtk");
-  await run(
+  await client.run(
     "INSERT INTO mobile_tokens (id, session_id, user_id, kind, token_hash, expires_at, created_at, revoked_at, replaced_by) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
     [id, input.sessionId, input.userId, input.kind, hashToken(input.token), input.expiresAt, nowIso()],
   );
@@ -131,8 +156,8 @@ export async function createMobileSession(userId: string, deviceName: string): P
     "INSERT INTO mobile_device_sessions (id, user_id, device_name, created_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL)",
     [sessionId, userId, deviceName.trim().slice(0, 120) || "Android device", now, now],
   );
-  await insertToken({ sessionId, userId, kind: "access", token: accessToken, expiresAt: accessExpiresAt });
-  await insertToken({ sessionId, userId, kind: "refresh", token: refreshToken, expiresAt: refreshExpiresAt });
+  await insertToken({ run }, { sessionId, userId, kind: "access", token: accessToken, expiresAt: accessExpiresAt });
+  await insertToken({ run }, { sessionId, userId, kind: "refresh", token: refreshToken, expiresAt: refreshExpiresAt });
 
   return pairForSession(sessionId, accessToken, refreshToken, accessExpiresAt, refreshExpiresAt);
 }
@@ -173,8 +198,15 @@ async function revokeSessionTokens(sessionId: string, revokedAt: string): Promis
 }
 
 /**
- * Rotate a refresh token. A replayed (already rotated or revoked) refresh
- * token is treated as theft and revokes the whole device session.
+ * Rotate a refresh token inside one transaction.
+ *
+ * Concurrency policy:
+ * - One caller wins the conditional consume; its rotation commits atomically.
+ * - A concurrent duplicate that loses the race within the grace window gets
+ *   409 "retry with the latest token" and keeps the session (ambiguous network
+ *   retries must not destroy a legitimate session).
+ * - Reuse after the grace window, or of an already-revoked token, is treated as
+ *   theft: the device session and all its tokens are revoked.
  */
 export async function refreshMobileSession(refreshToken: string): Promise<MobileTokenPair> {
   if (!refreshToken.startsWith(REFRESH_PREFIX)) throw new MobileAuthError("Session expired. Please sign in again.");
@@ -184,16 +216,24 @@ export async function refreshMobileSession(refreshToken: string): Promise<Mobile
   );
   if (!row) throw new MobileAuthError("Session expired. Please sign in again.");
 
+  const nowMs = Date.now();
   const now = nowIso();
-  if (row.revoked_at || row.replaced_by) {
-    // Reuse of a rotated token: assume compromise and revoke the family.
+  const revokeSession = async () => {
     await run("UPDATE mobile_device_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", [now, row.session_id]);
     await revokeSessionTokens(row.session_id, now);
+  };
+
+  if (row.revoked_at || row.replaced_by) {
+    const replacedMs = timestampMs(row.revoked_at);
+    const withinGrace = replacedMs > 0 && nowMs - replacedMs <= MOBILE_REFRESH_REUSE_GRACE_SECONDS * 1000;
+    if (withinGrace) {
+      throw new MobileAuthError("Session was refreshed. Retry with the latest token.", 409);
+    }
+    await revokeSession();
     throw new MobileAuthError("Session expired. Please sign in again.");
   }
-  if (row.expires_at <= now) {
-    await run("UPDATE mobile_device_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", [now, row.session_id]);
-    await revokeSessionTokens(row.session_id, now);
+  if (isExpired(row.expires_at, nowMs)) {
+    await revokeSession();
     throw new MobileAuthError("Session expired. Please sign in again.");
   }
 
@@ -209,23 +249,41 @@ export async function refreshMobileSession(refreshToken: string): Promise<Mobile
   const refreshExpiresAt = expiresInDays(MOBILE_REFRESH_TTL_DAYS);
   const newRefreshId = newId("mtk");
 
-  // Conditional rotation: only one caller can replace a given refresh token.
-  const rotated = await run(
-    "UPDATE mobile_tokens SET replaced_by = ?, revoked_at = ? WHERE id = ? AND replaced_by IS NULL AND revoked_at IS NULL",
-    [newRefreshId, now, row.id],
-  );
-  if (affectedRows(rotated) !== 1) {
-    await run("UPDATE mobile_device_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", [now, row.session_id]);
-    await revokeSessionTokens(row.session_id, now);
-    throw new MobileAuthError("Session expired. Please sign in again.");
+  try {
+    await transaction(async (db) => {
+      // Consume the old token atomically; a concurrent caller cannot also win.
+      const rotated = await db.run(
+        "UPDATE mobile_tokens SET replaced_by = ?, revoked_at = ? WHERE id = ? AND replaced_by IS NULL AND revoked_at IS NULL",
+        [newRefreshId, now, row.id],
+      );
+      if (affectedRows(rotated) !== 1) {
+        const conflict = new Error("refresh_token_rotation_conflict");
+        conflict.name = "RefreshRotationConflict";
+        throw conflict;
+      }
+      await insertToken(db, { sessionId: row.session_id, userId: row.user_id, kind: "access", token: accessToken, expiresAt: accessExpiresAt });
+      await db.run(
+        "INSERT INTO mobile_tokens (id, session_id, user_id, kind, token_hash, expires_at, created_at, revoked_at, replaced_by) VALUES (?, ?, ?, 'refresh', ?, ?, ?, NULL, NULL)",
+        [newRefreshId, row.session_id, row.user_id, hashToken(newRefreshToken), refreshExpiresAt, now],
+      );
+      await db.run("UPDATE mobile_device_sessions SET last_seen_at = ? WHERE id = ?", [now, row.session_id]);
+    });
+  } catch (error) {
+    if (error instanceof Error && error.name === "RefreshRotationConflict") {
+      const latest = await get<TokenRow>(
+        "SELECT id, session_id, user_id, kind, expires_at, revoked_at, replaced_by FROM mobile_tokens WHERE id = ?",
+        [row.id],
+      );
+      const replacedMs = timestampMs(latest?.revoked_at);
+      if (replacedMs > 0 && nowMs - replacedMs <= MOBILE_REFRESH_REUSE_GRACE_SECONDS * 1000) {
+        throw new MobileAuthError("Session was refreshed. Retry with the latest token.", 409);
+      }
+      await revokeSession();
+      throw new MobileAuthError("Session expired. Please sign in again.");
+    }
+    // A storage failure rolled the rotation back; the old token remains valid.
+    throw error;
   }
-
-  await insertToken({ sessionId: row.session_id, userId: row.user_id, kind: "access", token: accessToken, expiresAt: accessExpiresAt });
-  await run(
-    "INSERT INTO mobile_tokens (id, session_id, user_id, kind, token_hash, expires_at, created_at, revoked_at, replaced_by) VALUES (?, ?, ?, 'refresh', ?, ?, ?, NULL, NULL)",
-    [newRefreshId, row.session_id, row.user_id, hashToken(newRefreshToken), refreshExpiresAt, now],
-  );
-  await run("UPDATE mobile_device_sessions SET last_seen_at = ? WHERE id = ?", [now, row.session_id]);
 
   return pairForSession(row.session_id, accessToken, newRefreshToken, accessExpiresAt, refreshExpiresAt);
 }
