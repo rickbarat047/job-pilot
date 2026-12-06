@@ -6,7 +6,9 @@
 //
 // Environment:
 //   DATABASE_URL / POSTGRES_URL   PostgreSQL connection URL (required)
-//   DATABASE_SSL=false            Disable SSL (default: require)
+//   DATABASE_SSL=false            Disable SSL for local disposable DBs only
+//   DATABASE_CA_CERT_PATH         Trusted CA bundle path (required in production;
+//                                 POSTGRES_CA_CERT_PATH is also accepted)
 //   BACKUP_RETENTION_DAYS         Local prune window (default 30)
 //   BACKUP_PRUNE=1                Opt in to pruning old local backups
 //
@@ -29,9 +31,11 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  BackupConfigError,
   backupExitCode,
   buildManifest,
   buildPgEnv,
+  buildPgTlsConfig,
   executeBackup,
   parseConnectionUrl,
   pruneExpiredBackups,
@@ -89,6 +93,11 @@ function hashFile(filePath) {
 async function readSourceCounts(connectionUrl) {
   try {
     const conn = parseConnectionUrl(connectionUrl);
+    // Shared strict TLS helper: production verifies the chain and hostname
+    // with an explicit trusted CA; no URL query param can downgrade it.
+    const tls = buildPgTlsConfig({
+      sslDisabled: process.env.DATABASE_SSL === "false" || conn.sslmode === "disable",
+    });
     const { Pool } = await import("pg");
     const pool = new Pool({
       host: conn.host,
@@ -96,7 +105,7 @@ async function readSourceCounts(connectionUrl) {
       database: conn.database,
       user: conn.user,
       password: conn.password,
-      ssl: conn.sslmode === "disable" ? false : { rejectUnauthorized: false },
+      ssl: tls.ssl,
       max: 1,
       connectionTimeoutMillis: 15000,
       statement_timeout: 15000,
@@ -115,7 +124,9 @@ async function readSourceCounts(connectionUrl) {
       await pool.end();
     }
     return counts;
-  } catch {
+  } catch (error) {
+    // TLS misconfiguration in production is never a "best effort" condition.
+    if (error instanceof BackupConfigError) throw error;
     return {};
   }
 }

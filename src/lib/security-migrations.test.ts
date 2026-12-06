@@ -30,7 +30,7 @@ describe("Supabase RLS hardening migration", () => {
     expect(setup).not.toMatch(/grant all on schema public to public/i);
   });
 
-  it("applies migrations 0001 through 0005 in order", () => {
+  it("applies migrations 0001 through 0007 in order", () => {
     const setup = read("scripts/setup-supabase.js");
     const names = [...setup.matchAll(/000\d_[a-z_]+\.sql/g)].map((match) => match[0]);
     expect(names).toEqual([
@@ -39,6 +39,8 @@ describe("Supabase RLS hardening migration", () => {
       "0003_push_subscriptions.sql",
       "0004_push_subscriptions_rls.sql",
       "0005_rls_hardening.sql",
+      "0006_worker_dispatch_outbox.sql",
+      "0007_company_contacts_rls.sql",
     ]);
   });
 });

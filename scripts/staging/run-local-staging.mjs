@@ -139,7 +139,7 @@ function setupDatabase() {
     if (!/already exists/i.test(text)) throw new Error(`createdb failed: ${text.trim()}`);
   }
   assertDestructiveTarget();
-  for (const migration of ["0001_schema.sql", "0003_push_subscriptions.sql"]) {
+  for (const migration of ["0001_schema.sql", "0003_push_subscriptions.sql", "0006_worker_dispatch_outbox.sql"]) {
     pg(["-d", DB_NAME, "-v", "ON_ERROR_STOP=1", "-f", join("supabase", "migrations", migration)]);
   }
   pg(["-d", DB_NAME, "-v", "ON_ERROR_STOP=1", "-c", "TRUNCATE users, jobs, automation_tasks, automation_runs, worker_status CASCADE;"]);

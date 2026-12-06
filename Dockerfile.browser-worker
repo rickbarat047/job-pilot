@@ -22,8 +22,9 @@ COPY package.json ./package.json
 RUN npm install playwright@1.65.1 --no-save --omit=dev && chown -R pwuser:pwuser /app
 
 # The persistent entrypoint and its side-effect-free shared helpers.
+# browser-worker.mjs is intentionally NOT copied: it imports ../src/lib/worker-execution.ts
+# (a TypeScript file) and is not the container entrypoint.
 COPY --chown=pwuser:pwuser scripts/browser-worker-lib.mjs ./browser-worker-lib.mjs
-COPY --chown=pwuser:pwuser scripts/browser-worker.mjs ./browser-worker.mjs
 COPY --chown=pwuser:pwuser scripts/persistent-worker.mjs ./persistent-worker.mjs
 
 USER pwuser

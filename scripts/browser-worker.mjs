@@ -1,104 +1,438 @@
 #!/usr/bin/env node
-// Playwright browser worker for JobPilot AI.
-// Polls the app for queued browser-apply tasks, fills/submits the application
-// form in a headless browser, and reports the result back.
+// Playwright browser worker for JobPilot AI — bounded one-shot cloud drain.
 //
-// ATS adapters (Phase 2) route to per-platform handlers based on the job's
-// application URL, then fall back to the generic heuristic.
+// A run starts with an online heartbeat, drains the queue sequentially, and
+// exits cleanly once the queue has stayed empty for DRAIN_IDLE_MS or once
+// MAX_RUNTIME_MS elapses. ONE_SHOT=1 keeps its historical meaning (a bounded
+// cloud run) but no longer means "exactly one task". SIGTERM/SIGINT stop new
+// claims, let the current task finish honestly, and post a single offline
+// heartbeat. A best-effort execution report is posted at start and at shutdown
+// with only sanitized metadata (run id, counters, status, error category).
 //
 // Required env:
 //   APP_URL          e.g. https://jobpilot-ai-sand.vercel.app
-//   WORKER_TOKEN     must match the app's WORKER_TOKEN
+//   WORKER_TOKEN     must match the app's WORKER_TOKEN (header only)
 // Optional:
-//   POLL_INTERVAL_MS       default 5000
+//   POLL_INTERVAL_MS       default 5000 (also the idle poll cadence)
 //   HEARTBEAT_INTERVAL_MS  default 20000
 //   HEADLESS               default true
-//   BROWSER_TIMEOUT_MS     default 120000
-//   ONE_SHOT               if "1", process one task then exit
+//   BROWSER_TIMEOUT_MS     default 120000 (per-task timeout -> failed result)
+//   DRAIN_IDLE_MS          default 35000 (idle window before a clean exit)
+//   MAX_RUNTIME_MS         default 480000 (hard wall-clock cap; job timeout 10m)
+//   ONE_SHOT               "1" = bounded drain (the cloud default)
 
-import { validateEnv, buildHeartbeatBody, ApiError, createApiError, isEmptyQueueResult, isAuthFailure, isCriticalHeartbeatFailure, shutdownExitCode, isClaimFailure, shouldReportOfflineAtShutdown, classifySubmissionResult } from "./browser-worker-lib.mjs";
+import { pathToFileURL } from "node:url";
+import {
+  validateEnv,
+  buildHeartbeatBody,
+  createApiError,
+  isEmptyQueueResult,
+  isAuthFailure,
+  isCriticalHeartbeatFailure,
+  shutdownExitCode,
+  redactError,
+} from "./browser-worker-lib.mjs";
+import { normalizeTaskResult } from "./persistent-worker.mjs";
+import {
+  createExecutionReporter,
+  createNoopExecutionReporter,
+  sanitizeErrorCategory,
+} from "../src/lib/worker-execution.ts";
 
-const POLL_INTERVAL_MS = Number(process.env.POLL_INTERVAL_MS || 5000);
-const HEARTBEAT_INTERVAL_MS = Number(process.env.HEARTBEAT_INTERVAL_MS || 20000);
-const HEADLESS = process.env.HEADLESS !== "false";
-const BROWSER_TIMEOUT_MS = Number(process.env.BROWSER_TIMEOUT_MS || 120000);
-const ONE_SHOT = process.env.ONE_SHOT === "1";
+export const DRAIN_DEFAULTS = Object.freeze({
+  drainIdleMs: 35_000,
+  maxRuntimeMs: 8 * 60 * 1000,
+  idlePollMs: 5_000,
+  pollIntervalMs: 5_000,
+  heartbeatIntervalMs: 20_000,
+  requestTimeoutMs: 30_000,
+});
 
-const envCheck = validateEnv(process.env);
-if (!envCheck.ok) {
-  for (const e of envCheck.errors) console.error(e);
-  process.exit(1);
+export function positiveMs(value, fallback) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
-const APP_URL = String(process.env.APP_URL).replace(/\/$/, "");
-const WORKER_TOKEN = String(process.env.WORKER_TOKEN);
 
-let playwright;
-try {
-  playwright = await import("playwright");
-} catch (err) {
-  console.error("Playwright is not installed. Run: npm install playwright && npx playwright install chromium");
-  console.error(err instanceof Error ? err.message : err);
-  process.exit(1);
-}
-
-const { chromium } = playwright;
-let stopping = false;
-process.on("SIGINT", () => { stopping = true; });
-process.on("SIGTERM", () => { stopping = true; });
-
-async function api(path, { method = "GET", body, token = true } = {}) {
-  const headers = { "content-type": "application/json" };
-  if (token) headers["x-worker-token"] = WORKER_TOKEN;
-  const res = await fetch(`${APP_URL}${path}`, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
+function defaultSleep(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener?.("abort", onAbort);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.("abort", onAbort);
+      resolve();
+    }, Math.max(0, ms));
+    signal?.addEventListener?.("abort", onAbort, { once: true });
   });
-  const text = await res.text();
-  let json;
-  try { json = JSON.parse(text); } catch { json = { raw: text }; }
-  if (!res.ok) {
-    // Never treat 401/404/5xx as success; surface the status for callers.
-    throw createApiError(res.status, method, path, text);
+}
+
+function createLogger(log) {
+  if (typeof log === "function") return log;
+  if (log && typeof log === "object") {
+    return (level, message) => {
+      const fn = log[level] ?? log.info ?? log.log;
+      if (typeof fn === "function") fn.call(log, message);
+    };
   }
-  return json;
+  return (level, message) => console.log(`[${level}] ${message}`);
 }
 
-async function heartbeat(status = "online", meta = {}) {
-  // Authentication is header-only (api() attaches x-worker-token); the token
-  // must never appear in the heartbeat JSON body.
-  const body = buildHeartbeatBody(status, meta);
-  try {
-    await api("/api/automation/worker", { method: "POST", body });
-  } catch (err) {
-    console.error("heartbeat failed", err instanceof Error ? err.message : err);
-    if (isAuthFailure(err)) {
-      console.error("Worker authentication failed (HTTP 401). Check WORKER_TOKEN.");
-    }
-    // Re-throw critical failures (auth/404/5xx) so callers can react; transient
-    // errors are recorded but do not abort the worker.
-    if (isCriticalHeartbeatFailure(err)) {
-      throw err;
+/**
+ * Bounded one-shot drain orchestrator. All I/O is injected (fetch, sleep, now,
+ * signal, log, executeTask) so the drain can be tested with a virtual clock and
+ * a fake HTTP endpoint — no browser, network, timer or credential required.
+ */
+export function createOneShotDrainWorker(options = {}) {
+  const config = { ...DRAIN_DEFAULTS, ...(options.config ?? {}) };
+  const deps = options.deps ?? {};
+  const signal = deps.signal ?? new AbortController().signal;
+  const now = typeof deps.now === "function" ? deps.now : Date.now;
+  const sleep = typeof deps.sleep === "function" ? deps.sleep : defaultSleep;
+  const fetchImpl = typeof deps.fetch === "function" ? deps.fetch : (...args) => globalThis.fetch(...args);
+  const log = createLogger(deps.log);
+  // Reporting is injected so tests can supply a fake. The default is a no-op;
+  // main() supplies a real, header-only client.
+  const executionReporter = deps.executionReporter ?? createNoopExecutionReporter();
+  const token = String(deps.token ?? process.env.WORKER_TOKEN ?? "");
+  const baseUrl = String(deps.baseUrl ?? process.env.APP_URL ?? "").replace(/\/$/, "");
+  const execute = typeof deps.executeTask === "function" ? deps.executeTask : executeTask;
+  const redact = (value) => {
+    const text = String(value ?? "");
+    return token && text ? text.split(token).join("[redacted]") : text;
+  };
+
+  const state = {
+    heartbeats: 0,
+    processingHeartbeats: 0,
+    claims: 0,
+    results: 0,
+    tasksProcessed: 0,
+    duplicateClaims: 0,
+    polls: 0,
+    lastHeartbeatAt: Number.NEGATIVE_INFINITY,
+    claimedIds: new Set(),
+    tasksSucceeded: 0,
+    tasksFailed: 0,
+    primaryErrorCategory: "none",
+    startedAt: null,
+    executionReportFailed: false,
+    processingFailed: false,
+    criticalHeartbeatFailed: false,
+    offlineHeartbeatFailed: false,
+    offlinePosted: false,
+  };
+
+  // Keep the first meaningful category only. Categories are enum values, never
+  // raw messages, so nothing sensitive enters the execution report.
+  function noteErrorCategory(err) {
+    const category = sanitizeErrorCategory(err);
+    if (category !== "none" && state.primaryErrorCategory === "none") {
+      state.primaryErrorCategory = category;
     }
   }
+
+  // One HTTP client for heartbeats, claims and results. The credential only
+  // travels in the x-worker-token header — never in a JSON body or a log.
+  function request(path, { method = "GET", body, abortable = true } = {}) {
+    const controller = new AbortController();
+    const forwardAbort = () => controller.abort();
+    if (abortable && signal) {
+      signal.addEventListener?.("abort", forwardAbort, { once: true });
+      if (signal.aborted) forwardAbort();
+    }
+    return Promise.resolve(fetchImpl(`${baseUrl}${path}`, {
+      method,
+      headers: token ? { "content-type": "application/json", "x-worker-token": token } : { "content-type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    })).then(async (res) => {
+      const text = await res.text();
+      let json;
+      try { json = JSON.parse(text); } catch { json = { raw: text }; }
+      if (!res.ok) throw createApiError(res.status, method, path, text);
+      return json;
+    }).finally(() => {
+      if (abortable) signal?.removeEventListener?.("abort", forwardAbort);
+    });
+  }
+
+  async function sendHeartbeat(status, meta = {}, opts = {}) {
+    await request("/api/automation/worker", {
+      method: "POST",
+      body: buildHeartbeatBody(status, {
+        worker: "playwright",
+        version: "3-bounded-drain",
+        ats: "auto",
+        processing: false,
+        ...meta,
+      }),
+      abortable: opts.abortable !== false,
+    });
+    state.heartbeats += 1;
+    state.lastHeartbeatAt = now();
+    if (meta.processing === true) state.processingHeartbeats += 1;
+  }
+
+  const isFatal = (err) => isAuthFailure(err) || err?.status === 404;
+
+  async function shutdown(exitReason = "idle") {
+    // Exactly one offline heartbeat on any clean bounded exit (idle, max
+    // runtime, or signal). It must survive a shutdown signal so the app does
+    // not keep reporting an idle-but-online worker.
+    if (!state.offlinePosted) {
+      try {
+        await sendHeartbeat("offline", { processing: false }, { abortable: false });
+        state.offlinePosted = true;
+      } catch (err) {
+        state.offlineHeartbeatFailed = true;
+        log("error", `offline heartbeat failed: ${redactError(err)}`);
+      }
+    }
+
+    // Best-effort completion report with truthful counters. A reporting error
+    // is recorded separately and must never change the drain outcome or exit
+    // code — reporting is observability, not processing.
+    const executionStatus =
+      state.criticalHeartbeatFailed || state.processingFailed
+        ? "failed"
+        : exitReason === "signal"
+          ? "cancelled"
+          : "completed";
+    try {
+      await executionReporter.complete({
+        executionStatus,
+        tasksProcessed: state.tasksProcessed,
+        tasksSucceeded: state.tasksSucceeded,
+        tasksFailed: state.tasksFailed,
+        errorCategory: state.primaryErrorCategory,
+        startedAt: state.startedAt,
+        completedAt: now(),
+      });
+    } catch (err) {
+      state.executionReportFailed = true;
+      log("error", `execution completion report failed: ${redactError(err)}`);
+    }
+
+    const exitCode = shutdownExitCode(
+      state.processingFailed,
+      state.offlineHeartbeatFailed,
+      state.criticalHeartbeatFailed,
+    );
+    return { exitCode, state: { ...state, claimedIds: undefined } };
+  }
+
+  async function run() {
+    const startedAt = now();
+    state.startedAt = startedAt;
+    const runtimeDeadline = startedAt + config.maxRuntimeMs;
+    const aborted = () => Boolean(signal?.aborted);
+    const expired = () => aborted() || now() >= runtimeDeadline;
+    let exitReason = "idle";
+
+    log("info", "one-shot browser worker starting (bounded drain)");
+
+    // Best-effort start report. It runs before any claim but never blocks or
+    // falsifies the drain: a reporting failure is logged and processing goes on.
+    try {
+      await executionReporter.start(startedAt);
+    } catch (err) {
+      state.executionReportFailed = true;
+      log("error", `execution start report failed: ${redactError(err)}`);
+    }
+
+    // Startup heartbeat: online but idle. Auth/404/5xx are fatal and must fail
+    // the run rather than silently claiming tasks with a broken credential.
+    try {
+      await sendHeartbeat("online", { processing: false });
+    } catch (err) {
+      state.criticalHeartbeatFailed = true;
+      noteErrorCategory(err);
+      log("error", `startup heartbeat failed: ${redactError(err)}`);
+      if (isFatal(err)) {
+        exitReason = "fatal";
+        log("info", `bounded drain finishing (${exitReason})`);
+        // No claim, no execution: the completion report must show zero work.
+        return shutdown(exitReason);
+      }
+    }
+
+    let idleSince = null;
+
+    while (!expired()) {
+      if (aborted()) { exitReason = "signal"; break; }
+      if (now() >= runtimeDeadline) { exitReason = "max-runtime"; break; }
+      state.polls += 1;
+
+      // Refresh the idle lease. A transient failure is recorded but does not
+      // abort the drain; a credential/route failure stops it immediately.
+      if (!Number.isFinite(state.lastHeartbeatAt) || now() - state.lastHeartbeatAt >= config.heartbeatIntervalMs) {
+        try {
+          await sendHeartbeat("online", { processing: false });
+        } catch (err) {
+          if (isCriticalHeartbeatFailure(err) || isFatal(err)) {
+            state.criticalHeartbeatFailed = true;
+            noteErrorCategory(err);
+            log("error", `lease heartbeat failed critically: ${redactError(err)}`);
+            if (isFatal(err)) { exitReason = "fatal"; break; }
+          } else {
+            log("error", `lease heartbeat failed: ${redactError(err)}`);
+          }
+        }
+      }
+
+      let claimed;
+      try {
+        claimed = await request("/api/automation/worker/tasks/claim", { method: "POST", body: {} });
+        state.claims += 1;
+      } catch (err) {
+        // An in-flight claim cancelled by a shutdown signal is not a failure;
+        // any other claim error means no task was processed and must fail the run.
+        if (!aborted()) state.processingFailed = true;
+        noteErrorCategory(err);
+        if (isCriticalHeartbeatFailure(err) || isFatal(err)) state.criticalHeartbeatFailed = true;
+        log("error", `claim failed: ${redactError(err)}`);
+        break;
+      }
+
+      // Empty queue: wait in short bounded polls. A task that appears during
+      // the window resets it; if the whole window elapses, exit cleanly.
+      if (isEmptyQueueResult(claimed)) {
+        if (idleSince === null) idleSince = now();
+        if (now() - idleSince >= config.drainIdleMs) { exitReason = "idle"; break; }
+        const wait = Math.max(0, Math.min(
+          config.idlePollMs,
+          config.drainIdleMs - (now() - idleSince),
+          runtimeDeadline - now(),
+        ));
+        await sleep(wait, signal);
+        continue;
+      }
+
+      const taskId = claimed?.task?.id ?? claimed?.id ?? "unknown";
+      // The claim endpoint is conditional/idempotent; this local set is a
+      // second line of defence so a duplicated response is never executed twice.
+      if (state.claimedIds.has(taskId)) {
+        state.duplicateClaims += 1;
+        log("warn", `duplicate claim ignored for ${taskId}; work already reported`);
+        if (idleSince === null) idleSince = now();
+        await sleep(Math.min(config.idlePollMs, Math.max(0, runtimeDeadline - now())), signal);
+        continue;
+      }
+
+      idleSince = null; // a real task resets the idle window
+      state.claimedIds.add(taskId);
+
+      // Keep the lease fresh with processing:true for the whole task. The pump
+      // unwinds as soon as the executor finishes or a shutdown is requested.
+      let finished = false;
+      const heartbeatPump = (async () => {
+        while (!finished && !expired()) {
+          await sleep(config.heartbeatIntervalMs, signal);
+          if (finished || expired()) break;
+          try {
+            await sendHeartbeat("online", { processing: true, taskId });
+          } catch (err) {
+            log("error", `task heartbeat failed: ${redactError(err)}`);
+          }
+        }
+      })();
+
+      let raw;
+      try {
+        raw = await execute(claimed, {
+          taskId,
+          signal,
+          now,
+          sleep,
+          redact,
+          shouldStop: () => expired(),
+          heartbeatNow: () => sendHeartbeat("online", { processing: true, taskId }).catch(() => {}),
+        });
+      } catch (err) {
+        // Per-task timeout and other browser errors map to a truthful failed
+        // result (see normalizeTaskResult), never a silent success.
+        noteErrorCategory(err);
+        const message = typeof err?.redactedMessage === "string" ? err.redactedMessage : redact(err?.message ?? err);
+        raw = { status: "failed", message, finalUrl: err?.finalUrl ?? "", fieldsFilled: err?.fieldsFilled ?? [], screenshotPath: err?.screenshotPath ?? null };
+      } finally {
+        finished = true;
+        await heartbeatPump.catch(() => {});
+      }
+
+      // A shutdown mid-task is honest: it can never be reported as Applied.
+      if (aborted() && raw && raw.status === "applied") {
+        raw = {
+          ...raw,
+          status: "manual_required",
+          message: "Worker shut down before the application was confirmed; manual review required.",
+          confirmation: undefined,
+        };
+      }
+
+      const result = normalizeTaskResult(raw);
+      const taskFailed = result.status === "failed";
+      if (taskFailed) {
+        state.processingFailed = true;
+        noteErrorCategory(result);
+      }
+
+      let resultReported = false;
+      try {
+        await request(`/api/automation/worker/tasks/${encodeURIComponent(taskId)}/result`, {
+          method: "POST",
+          body: result,
+          abortable: false, // a shutdown must not lose an honest outcome
+        });
+        state.results += 1;
+        resultReported = true;
+        log("info", `result reported for ${taskId}: ${result.status}${result.confirmation ? " (explicit confirmation)" : ""}`);
+      } catch (err) {
+        state.processingFailed = true;
+        noteErrorCategory(err);
+        log("error", `result report failed for ${taskId}: ${redactError(err)}`);
+      }
+      state.tasksProcessed += 1;
+      // A task counts as failed if its result was failed OR could not be
+      // reported. Never count an unconfirmed submission as a success.
+      if (taskFailed || !resultReported) state.tasksFailed += 1;
+      else state.tasksSucceeded += 1;
+
+      // Clear processing so the idle lease never looks busy. At shutdown the
+      // single offline heartbeat in shutdown() replaces this.
+      if (!expired()) {
+        try {
+          await sendHeartbeat("online", { processing: false });
+        } catch (err) {
+          if (isCriticalHeartbeatFailure(err) || isFatal(err)) state.criticalHeartbeatFailed = true;
+          log("error", `processing-clear heartbeat failed: ${redactError(err)}`);
+        }
+      }
+    }
+
+    // The loop condition can stop us during a sleep, before the in-loop reason
+    // checks run. Record the governing stop reason explicitly here.
+    if (exitReason === "idle") {
+      if (aborted()) exitReason = "signal";
+      else if (now() >= runtimeDeadline) exitReason = "max-runtime";
+    }
+    log("info", `bounded drain finishing (${exitReason})`);
+    return shutdown(exitReason);
+  }
+
+  return { run, state, sendHeartbeat };
 }
 
-// Availability is a lease, not a permanent flag. `processing:true` in a
-// heartbeat means a task is actively being claimed/worked; clearing it after
-// the task leaves an idle-but-fresh lease. A one-shot run never posts offline:
-// if the run crashes, the heartbeat goes stale and the app's lease expires.
-let processing = false;
-let criticalHeartbeatFailed = false;
-const baseMeta = { worker: "playwright", version: "2-ats-adapters", ats: "auto" };
-function heartbeatMeta() {
-  return { ...baseMeta, processing };
-}
-
+// ---------- Browser document download / field helpers ----------
 async function downloadDocument(doc, taskId, tmpDir) {
   const fs = await import("node:fs");
   const path = await import("node:path");
-  const url = doc.downloadUrl.startsWith("http") ? doc.downloadUrl : `${APP_URL}${doc.downloadUrl}`;
-  const res = await fetch(url, { headers: { "x-worker-token": WORKER_TOKEN } });
+  const baseUrl = String(process.env.APP_URL ?? "").replace(/\/$/, "");
+  const token = String(process.env.WORKER_TOKEN ?? "");
+  const url = doc.downloadUrl.startsWith("http") ? doc.downloadUrl : `${baseUrl}${doc.downloadUrl}`;
+  const res = await fetch(url, { headers: { "x-worker-token": token } });
   if (!res.ok) throw new Error(`document download failed: ${res.status}`);
   const buf = Buffer.from(await res.arrayBuffer());
   const filePath = path.join(tmpDir, `${doc.id}-${doc.filename || "resume"}`);
@@ -201,7 +535,7 @@ async function fillGeneric(page, candidate, documents, answers, fieldsFilled) {
   if (resumeDoc) {
     let resumePath = null;
     try { resumePath = await downloadDocument(resumeDoc, null, await tmpDir()); } catch (e) {
-      console.error("resume download failed", e instanceof Error ? e.message : e);
+      console.error(`resume download failed: ${redactError(e)}`);
     }
     if (resumePath) {
       const fileInputs = await page.locator("input[type=file]").all();
@@ -342,8 +676,9 @@ async function fillAshby(page, candidate, documents, answers, fieldsFilled) {
     for (const inp of inputs) {
       try {
         const name = (await inp.getAttribute("name")) || "";
+        const id = (await inp.getAttribute("id")) || "";
         const placeholder = (await inp.getAttribute("placeholder")) || "";
-        const haystack = [name, placeholder].join(" ").toLowerCase();
+        const haystack = [name, id, placeholder].join(" ").toLowerCase();
         if (haystack.includes(q.slice(0, 20))) {
           const type = (await inp.getAttribute("type")) || "text";
           if (type.startsWith("select")) await inp.selectOption(String(a.answer)).catch(() => {});
@@ -385,22 +720,34 @@ const ADAPTERS = {
 };
 
 // ---------- Execution ----------
-async function executeTask(taskPayload) {
+async function executeTask(taskPayload, ctx = {}) {
   const { task, application, job, candidate, documents, answers, submit } = taskPayload;
-  const ats = detectAts(job.applicationUrl);
-  console.log("ATS detected:", ats, "for", job.applicationUrl);
+  const shouldStop = typeof ctx.shouldStop === "function" ? ctx.shouldStop : () => false;
+  const heartbeatNow = typeof ctx.heartbeatNow === "function" ? ctx.heartbeatNow : async () => {};
+  const redact = typeof ctx.redact === "function" ? ctx.redact : (value) => String(value ?? "");
+  const headless = process.env.HEADLESS !== "false";
+  const browserTimeoutMs = Number(process.env.BROWSER_TIMEOUT_MS || 120_000);
+  const ats = detectAts(job?.applicationUrl);
+  console.log(`ATS detected: ${ats}`);
 
-  const browser = await chromium.launch({ headless: HEADLESS });
+  // Playwright is loaded lazily so this module can be imported for unit tests
+  // without launching a browser or requiring the dependency at import time.
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch({ headless });
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await context.newPage();
-  page.setDefaultTimeout(BROWSER_TIMEOUT_MS);
+  page.setDefaultTimeout(browserTimeoutMs);
   const fieldsFilled = [];
   let finalUrl = "";
   let screenshotPath = null;
   try {
-    if (!job.applicationUrl) throw new Error("Job has no application URL.");
-    await page.goto(job.applicationUrl, { waitUntil: "domcontentloaded", timeout: BROWSER_TIMEOUT_MS });
+    if (!job?.applicationUrl) throw new Error("Job has no application URL.");
+    await page.goto(job.applicationUrl, { waitUntil: "domcontentloaded", timeout: browserTimeoutMs });
     await page.waitForTimeout(2000);
+    if (shouldStop()) {
+      return { status: "manual_required", message: "Worker shutting down before form fill; manual review required.", finalUrl: page.url(), fieldsFilled, screenshotPath: null };
+    }
+    await heartbeatNow().catch(() => {});
 
     const adapter = ADAPTERS[ats] || ADAPTERS.generic;
     await adapter(page, candidate, documents, answers, fieldsFilled);
@@ -415,47 +762,68 @@ async function executeTask(taskPayload) {
 
     finalUrl = page.url();
 
-    if (submit) {
-      const btnSelectors = [
-        'button[type="submit"]',
-        'input[type="submit"]',
-        'button:has-text("Submit")',
-        'button:has-text("Apply")',
-        'button:has-text("Send")',
-        'button:has-text("Continue")',
-        'button:has-text("Next")',
-      ];
-      let clicked = false;
-      for (const sel of btnSelectors) {
-        const btn = page.locator(sel).first();
-        if (await btn.count()) {
-          try {
-            await btn.click({ timeout: 5000 });
-            clicked = true;
-            break;
-          } catch { /* try next */ }
-        }
-      }
-      if (!clicked) {
-        return { status: "manual_required", message: `Form filled (${ats} adapter) but no submit button found; manual completion required.`, finalUrl, fieldsFilled, screenshotPath };
-      }
-      await page.waitForTimeout(3000);
-      finalUrl = page.url();
-      const successText = await page.locator("text=/thank you|application received|submitted|success|we.?ve received/i").count();
-      if (successText > 0) {
-        return { status: "applied", message: `Application submitted via ${ats} adapter.`, finalUrl, fieldsFilled, screenshotPath };
-      }
-      const errorText = await page.locator("text=/required|invalid|error|please fill/i").count();
-      if (errorText > 0) {
-        return { status: "manual_required", message: `${ats} adapter submitted but validation errors detected; manual review required.`, finalUrl, fieldsFilled, screenshotPath };
-      }
-      // Never infer success from the absence of an error. Without explicit
-      // employer confirmation the outcome is uncertain and must be reviewed.
-      return { status: "manual_required", message: `Submit clicked via ${ats} adapter but no explicit confirmation was found; manual review required.`, finalUrl, fieldsFilled, screenshotPath };
+    if (submit === false) {
+      return { status: "manual_required", message: `submit=false; form prepared via ${ats} adapter for manual completion.`, finalUrl, fieldsFilled, screenshotPath };
     }
 
-    return { status: "manual_required", message: `submit=false; form prepared via ${ats} adapter for manual completion.`, finalUrl, fieldsFilled, screenshotPath };
+    if (shouldStop()) {
+      return { status: "manual_required", message: "Worker shutting down before submission; manual review required.", finalUrl, fieldsFilled, screenshotPath };
+    }
+
+    const btnSelectors = [
+      'button[type="submit"]',
+      'input[type="submit"]',
+      'button:has-text("Submit")',
+      'button:has-text("Apply")',
+      'button:has-text("Send")',
+      'button:has-text("Continue")',
+      'button:has-text("Next")',
+    ];
+    let clicked = false;
+    for (const sel of btnSelectors) {
+      const btn = page.locator(sel).first();
+      if (await btn.count()) {
+        try {
+          await btn.click({ timeout: 5000 });
+          clicked = true;
+          break;
+        } catch { /* try next */ }
+      }
+    }
+    if (!clicked) {
+      return { status: "manual_required", message: `Form filled (${ats} adapter) but no submit button found; manual completion required.`, finalUrl, fieldsFilled, screenshotPath };
+    }
+    await page.waitForTimeout(3000);
+    if (shouldStop()) {
+      return { status: "manual_required", message: "Worker shut down after submit but before confirmation; manual review required.", finalUrl: page.url(), fieldsFilled, screenshotPath };
+    }
+    finalUrl = page.url();
+    const successText = await page.locator("text=/thank you|application received|submitted|success|we.?ve received/i").count();
+    if (successText > 0) {
+      // An explicit employer confirmation is required before "applied" can be
+      // reported anywhere. normalizeTaskResult() enforces this again.
+      return {
+        status: "applied",
+        confirmation: "explicit employer confirmation text on result page",
+        message: `Application submitted via ${ats} adapter.`,
+        finalUrl,
+        fieldsFilled,
+        screenshotPath,
+      };
+    }
+    const errorText = await page.locator("text=/required|invalid|error|please fill/i").count();
+    if (errorText > 0) {
+      return { status: "manual_required", message: `${ats} adapter submitted but validation errors detected; manual review required.`, finalUrl, fieldsFilled, screenshotPath };
+    }
+    // Never infer success from the absence of an error. Without explicit
+    // employer confirmation the outcome is uncertain and must be reviewed.
+    return { status: "manual_required", message: `Submit clicked via ${ats} adapter but no explicit confirmation was found; manual review required.`, finalUrl, fieldsFilled, screenshotPath };
   } catch (err) {
+    // A shutdown mid-task is not a submission failure: the outcome is simply
+    // unconfirmed and must be reviewed by a human, never marked Applied.
+    if (ctx.signal?.aborted || shouldStop()) {
+      return { status: "manual_required", message: "Worker shut down before the application was confirmed; manual review required.", finalUrl, fieldsFilled, screenshotPath: null };
+    }
     let shot = null;
     try {
       const os = await import("node:os");
@@ -466,175 +834,98 @@ async function executeTask(taskPayload) {
       shot = path.join(shotDir, `${task.id}-error.png`);
       await page.screenshot({ path: shot }).catch(() => { shot = null; });
     } catch { /* ignore */ }
-    throw Object.assign(err instanceof Error ? err : new Error(String(err)), { screenshotPath: shot, fieldsFilled, finalUrl });
+    throw Object.assign(err instanceof Error ? err : new Error(String(err)), { screenshotPath: shot, fieldsFilled, finalUrl, redactedMessage: redact(err instanceof Error ? err.message : String(err)) });
   } finally {
     await context.close().catch(() => {});
     await browser.close().catch(() => {});
   }
 }
 
-async function processOne() {
-  // Report active work before the claim so a running task never looks idle.
-  // heartbeat() re-throws critical (401/404/5xx) failures, which fail the run.
-  processing = true;
-  try {
-    await heartbeat("online", heartbeatMeta());
-
-    let claimed;
-    try {
-      claimed = await api("/api/automation/worker/tasks/claim", { method: "POST", body: {} });
-    } catch (err) {
-      console.error("claim failed", err instanceof Error ? err.message : err);
-      if (isAuthFailure(err)) {
-        console.error("Worker authentication failed (HTTP 401). Check WORKER_TOKEN.");
-        process.exit(1);
-      }
-      // Any claim error means no task was processed. Fail the run rather than
-      // reporting a false green check for a network error or 4xx response.
-      if (isClaimFailure(err)) throw err;
-      return false;
-    }
-    if (isEmptyQueueResult(claimed)) {
-      console.log("queue empty; no tasks to process");
-      return false; // empty queue is not an error
-    }
-    const taskPayload = claimed;
-    const taskId = taskPayload.task.id;
-    console.log("claimed task", taskId, taskPayload.job?.title, "@", taskPayload.job?.company, "ATS:", detectAts(taskPayload.job?.applicationUrl));
-
-    let result;
-    try {
-      result = await executeTask(taskPayload);
-    } catch (err) {
-      result = {
-        status: "failed",
-        message: err instanceof Error ? err.message : String(err),
-        finalUrl: err?.finalUrl || "",
-        fieldsFilled: err?.fieldsFilled || [],
-        screenshotPath: err?.screenshotPath || null,
-      };
-    }
-
-    try {
-      await api(`/api/automation/worker/tasks/${encodeURIComponent(taskId)}/result`, {
-        method: "POST",
-        body: {
-          status: result.status,
-          message: result.message,
-          finalUrl: result.finalUrl,
-          fieldsFilled: result.fieldsFilled,
-          screenshotPath: result.screenshotPath,
-        },
-      });
-      console.log("reported", taskId, result.status);
-    } catch (err) {
-      console.error("result post failed", err instanceof Error ? err.message : err);
-      if (isAuthFailure(err)) {
-        console.error("Worker authentication failed (HTTP 401). Check WORKER_TOKEN.");
-        process.exit(1);
-      }
-      // Failing to report a completed task must also fail the run: the app would
-      // otherwise keep the task locked/running with no recorded outcome.
-      if (isClaimFailure(err)) throw err;
-    }
-    return true;
-  } finally {
-    processing = false;
-    // Clear processing on every clean/error path. No offline post: a crash just
-    // lets the lease expire, which is what staleness is for.
-    try {
-      await heartbeat("online", heartbeatMeta());
-    } catch (err) {
-      if (isCriticalHeartbeatFailure(err)) criticalHeartbeatFailed = true;
-      console.error("processing-clear heartbeat failed", err instanceof Error ? err.message : err);
-    }
-  }
-}
-
+// ---------- CLI entrypoint ----------
 async function main() {
-  console.log(`JobPilot browser worker starting; polling ${APP_URL} every ${POLL_INTERVAL_MS}ms`);
-
-  let processingFailed = false;
-  let offlineHeartbeatFailed = false;
-
-  // Startup heartbeat: online but idle. Fail clearly on auth/404/5xx.
-  try {
-    await heartbeat("online", heartbeatMeta());
-  } catch (err) {
-    criticalHeartbeatFailed = true;
-    console.error("startup heartbeat failed", err instanceof Error ? err.message : err);
+  const check = validateEnv(process.env);
+  if (!check.ok) {
+    for (const error of check.errors) console.error(error);
+    process.exitCode = 1;
+    return;
   }
 
-  // Periodic heartbeats refresh the lease and reflect current processing state;
-  // record failures, never unhandled rejections.
-  const hb = setInterval(() => {
-    heartbeat("online", heartbeatMeta()).catch((err) => {
-      if (isCriticalHeartbeatFailure(err)) criticalHeartbeatFailed = true;
-      console.error("periodic heartbeat failed", err instanceof Error ? err.message : err);
-    });
-  }, HEARTBEAT_INTERVAL_MS);
+  const controller = new AbortController();
+  let signalled = false;
+  const onSignal = (name) => {
+    if (!signalled) {
+      signalled = true;
+      console.log(`${name} received; stopping new claims and draining the current task`);
+    }
+    controller.abort();
+  };
+  process.on("SIGINT", () => onSignal("SIGINT"));
+  process.on("SIGTERM", () => onSignal("SIGTERM"));
+
+  const config = {
+    baseUrl: String(process.env.APP_URL).replace(/\/$/, ""),
+    token: String(process.env.WORKER_TOKEN),
+    pollIntervalMs: positiveMs(process.env.POLL_INTERVAL_MS, DRAIN_DEFAULTS.pollIntervalMs),
+    idlePollMs: Math.min(positiveMs(process.env.POLL_INTERVAL_MS, DRAIN_DEFAULTS.idlePollMs), DRAIN_DEFAULTS.idlePollMs),
+    heartbeatIntervalMs: positiveMs(process.env.HEARTBEAT_INTERVAL_MS, DRAIN_DEFAULTS.heartbeatIntervalMs),
+    drainIdleMs: positiveMs(process.env.DRAIN_IDLE_MS, DRAIN_DEFAULTS.drainIdleMs),
+    maxRuntimeMs: positiveMs(process.env.MAX_RUNTIME_MS, DRAIN_DEFAULTS.maxRuntimeMs),
+    requestTimeoutMs: DRAIN_DEFAULTS.requestTimeoutMs,
+  };
+
+  const runtimeTimer = setTimeout(() => {
+    console.log(`maximum runtime ${config.maxRuntimeMs}ms reached; shutting down gracefully`);
+    controller.abort();
+  }, config.maxRuntimeMs);
+  runtimeTimer.unref?.();
+
+  // Best-effort execution reporting. The run id comes from GitHub's
+  // GITHUB_RUN_ID (read inside the helper); no task data or PII is sent.
+  const executionReporter = createExecutionReporter({
+    baseUrl: config.baseUrl,
+    token: config.token,
+    fetchImpl: (input, init) => globalThis.fetch(input, init),
+    now: Date.now,
+    onError: (category) => console.warn(`execution reporting issue (${category})`),
+  });
+
+  const worker = createOneShotDrainWorker({
+    config,
+    deps: {
+      baseUrl: config.baseUrl,
+      token: config.token,
+      fetch: globalThis.fetch.bind(globalThis),
+      sleep: defaultSleep,
+      now: Date.now,
+      signal: controller.signal,
+      log: (level, message) => {
+        if (level === "error") console.error(message);
+        else if (level === "warn") console.warn(message);
+        else console.log(message);
+      },
+      executeTask,
+      executionReporter,
+    },
+  });
 
   try {
-    if (ONE_SHOT) {
-      if (!criticalHeartbeatFailed) {
-        try {
-          await processOne();
-        } catch (err) {
-          processingFailed = true;
-          if (isCriticalHeartbeatFailure(err)) criticalHeartbeatFailed = true;
-          console.error("processing failed", err instanceof Error ? err.message : err);
-        }
-      }
-      clearInterval(hb);
-      if (shouldReportOfflineAtShutdown(ONE_SHOT)) {
-        try {
-          await heartbeat("offline", heartbeatMeta());
-        } catch (err) {
-          if (isCriticalHeartbeatFailure(err)) criticalHeartbeatFailed = true;
-          offlineHeartbeatFailed = true;
-          console.error("offline heartbeat failed", err instanceof Error ? err.message : err);
-        }
-      } else {
-        // No offline post for a one-shot run: the last heartbeat is an idle
-        // online lease that expires on its own (30m by default) if GitHub does
-        // not schedule another run. Posting offline here would falsely report
-        // unavailability while the next scheduled run is simply pending.
-        console.log("one-shot run complete; leaving an idle lease to expire if not renewed");
-      }
-      process.exit(shutdownExitCode(processingFailed, offlineHeartbeatFailed, criticalHeartbeatFailed));
-    }
-
-    while (!stopping && !criticalHeartbeatFailed) {
-      let hadWork = false;
-      try {
-        hadWork = await processOne();
-      } catch (err) {
-        processingFailed = true;
-        if (isCriticalHeartbeatFailure(err)) criticalHeartbeatFailed = true;
-        console.error("processing failed", err instanceof Error ? err.message : err);
-        break;
-      }
-      if (stopping) break;
-      if (!hadWork) {
-        await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
-      }
-    }
+    const summary = await worker.run();
+    process.exitCode = summary.exitCode;
   } finally {
-    clearInterval(hb);
+    clearTimeout(runtimeTimer);
   }
-
-  // Graceful shutdown: offline heartbeat must not conceal earlier failures.
-  try {
-    await heartbeat("offline", heartbeatMeta());
-  } catch (err) {
-    if (isCriticalHeartbeatFailure(err)) criticalHeartbeatFailed = true;
-    offlineHeartbeatFailed = true;
-    console.error("offline heartbeat failed", err instanceof Error ? err.message : err);
-  }
-  process.exit(shutdownExitCode(processingFailed, offlineHeartbeatFailed, criticalHeartbeatFailed));
 }
 
-main().catch((err) => {
-  console.error("fatal", err);
-  process.exit(1);
-});
+const argv1 = process.argv[1];
+let invokedDirectly = false;
+try {
+  invokedDirectly = Boolean(argv1) && import.meta.url === pathToFileURL(argv1).href;
+} catch {
+  invokedDirectly = false;
+}
+if (invokedDirectly) {
+  main().catch((err) => {
+    console.error(`fatal worker error: ${redactError(err)}`);
+    process.exitCode = 1;
+  });
+}

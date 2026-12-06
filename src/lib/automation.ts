@@ -3,6 +3,8 @@ import { runDiscovery } from "./discovery";
 import { createNotification, getPermissionsForUser } from "./repositories";
 import { evaluatePermission } from "./permissions";
 import { checkCompanyCareerPage } from "./companies/check";
+import { isWorkerDispatchConfigured } from "./worker-dispatch";
+import { enqueueBrowserApplyWithOutbox, dispatchBrowserApplyOutbox } from "./worker-dispatch-outbox";
 
 type Row = Record<string, unknown>;
 
@@ -99,7 +101,10 @@ async function runTask(userId: string, type: string, payload: Record<string, unk
       );
       const decision = evaluatePermission(permissions, "auto_apply");
       if (!decision.allowed) throw new Error(decision.reason);
-      if (!await workerIsOnline()) throw new Error("The browser automation worker is offline; auto-apply is paused.");
+      // Browser work is queue-first with an on-demand worker: a fresh
+      // heartbeat is not required. Only a missing dispatch configuration can
+      // make auto-apply unavailable.
+      if (!isWorkerDispatchConfigured()) throw new Error("Browser automation dispatch is not configured; auto-apply is paused.");
 
       for (const row of rows) {
         if (categories.size && row.role_family && !categories.has(String(row.role_family).toLowerCase())) continue;
@@ -136,7 +141,14 @@ async function runTask(userId: string, type: string, payload: Record<string, unk
           continue;
         }
 
-        await enqueueTask(userId, "browser-apply", { applicationId: application.id, jobId: row.job_id, submit: true }, 3);
+        // Durable outbox: task + outbox row commit atomically, then the
+        // bounded dispatch is awaited. A failed signal cannot lose the task.
+        const queued = await enqueueBrowserApplyWithOutbox(
+          userId,
+          { applicationId: application.id, jobId: row.job_id, submit: true },
+          3,
+        );
+        await dispatchBrowserApplyOutbox(queued);
         const nowQueued = nowIso();
         await run(
           "UPDATE applications SET state='Applying', application_method='browser', last_event_at=?, updated_at=? WHERE id=?",

@@ -20,6 +20,7 @@ import {
   isEmptyQueueResult,
   classifySubmissionResult,
   shutdownExitCode,
+  redactError,
 } from "./browser-worker-lib.mjs";
 
 export const DEFAULT_CONFIG = Object.freeze({
@@ -154,7 +155,7 @@ export async function withRetry(operation, options) {
       const kind = classifyError(err);
       if (kind !== "retryable" || attempt >= maxAttempts) throw err;
       const delay = computeBackoffMs(attempt, baseRetryMs, maxRetryMs);
-      log("warn", `${label} failed (attempt ${attempt}/${maxAttempts}); retry in ${delay}ms: ${redact(err?.message ?? err)}`);
+      log("warn", `${label} failed (attempt ${attempt}/${maxAttempts}); retry in ${delay}ms: ${redactError(err)}`);
       await sleep(delay, signal);
     }
   }
@@ -286,14 +287,14 @@ export function createPersistentWorker(options = {}) {
       state.offlinePosted = true;
     } catch (err) {
       state.offlineHeartbeatFailed = true;
-      log("error", `offline heartbeat failed: ${redact(err?.message ?? err)}`);
+      log("error", `offline heartbeat failed: ${redactError(err)}`);
     }
     const exitCode = shutdownExitCode(
       state.processingFailed,
       state.offlineHeartbeatFailed,
       state.criticalHeartbeatFailed || Boolean(state.fatal),
     );
-    return { exitCode, state: { ...state, fatal: state.fatal ? redact(state.fatal.message) : null } };
+    return { exitCode, state: { ...state, fatal: state.fatal ? redactError(state.fatal) : null } };
   }
 
   async function run() {
@@ -303,11 +304,11 @@ export function createPersistentWorker(options = {}) {
     } catch (err) {
       if (classifyError(err) === "fatal") {
         state.fatal = err;
-        log("error", `startup heartbeat failed critically: ${redact(err?.message ?? err)}`);
+        log("error", `startup heartbeat failed critically: ${redactError(err)}`);
         return shutdown();
       }
       state.criticalHeartbeatFailed = true;
-      log("error", `startup heartbeat failed: ${redact(err?.message ?? err)}`);
+      log("error", `startup heartbeat failed: ${redactError(err)}`);
     }
 
     while (!signal.aborted && state.polls < config.maxPolls && state.tasksProcessed < config.maxTasks) {
@@ -322,7 +323,7 @@ export function createPersistentWorker(options = {}) {
         } catch (err) {
           if (classifyError(err) === "fatal") state.fatal = err;
           else state.criticalHeartbeatFailed = true;
-          log("error", `lease renewal failed: ${redact(err?.message ?? err)}`);
+          log("error", `lease renewal failed: ${redactError(err)}`);
           if (state.fatal) break;
         }
       }
@@ -340,7 +341,7 @@ export function createPersistentWorker(options = {}) {
         // are real errors and must produce a non-zero exit code.
         if (kind !== "nonretryable") state.processingFailed = true;
         if (isAuthFailure(err) || kind === "fatal") state.fatal = err;
-        log("error", `task claim failed: ${redact(err?.message ?? err)}`);
+        log("error", `task claim failed: ${redactError(err)}`);
         if (signal.aborted) break;
         if (state.fatal) break;
         await sleep(Math.min(config.maxRetryMs, config.baseRetryMs * 2 ** Math.min(state.polls, 6)), signal);
@@ -379,7 +380,7 @@ export function createPersistentWorker(options = {}) {
             state.consecutiveHeartbeatFailures = 0;
           } catch (err) {
             state.consecutiveHeartbeatFailures += 1;
-            log("error", `heartbeat during task failed: ${redact(err?.message ?? err)}`);
+            log("error", `heartbeat during task failed: ${redactError(err)}`);
             if (state.consecutiveHeartbeatFailures >= config.heartbeatFailureLimit) {
               leaseLost = true;
               state.leaseLost = true;
@@ -403,7 +404,7 @@ export function createPersistentWorker(options = {}) {
           redact,
         });
       } catch (err) {
-        raw = { status: "failed", message: redact(err?.message ?? String(err)) };
+        raw = { status: "failed", message: "Browser task failed; manual review required." };
       } finally {
         finished = true;
         await heartbeatPump.catch(() => {});
@@ -445,7 +446,7 @@ export function createPersistentWorker(options = {}) {
         if (response?.duplicate) log("info", `result for ${taskId} was already recorded (duplicate)`);
       } catch (err) {
         state.processingFailed = true;
-        log("error", `result report failed for ${taskId}: ${redact(err?.message ?? err)}`);
+        log("error", `result report failed for ${taskId}: ${redactError(err)}`);
       }
       state.tasksProcessed += 1;
 
@@ -456,7 +457,7 @@ export function createPersistentWorker(options = {}) {
         } catch (err) {
           if (classifyError(err) === "fatal") state.fatal = err;
           else state.criticalHeartbeatFailed = true;
-          log("error", `processing-clear heartbeat failed: ${redact(err?.message ?? err)}`);
+          log("error", `processing-clear heartbeat failed: ${redactError(err)}`);
         }
       }
     }
@@ -724,7 +725,7 @@ try {
 }
 if (invokedDirectly) {
   main().catch((err) => {
-    console.error("fatal worker error", err instanceof Error ? err.message : err);
+    console.error(`fatal worker error: ${redactError(err)}`);
     process.exitCode = 1;
   });
 }

@@ -423,3 +423,29 @@ matches the captured preflight values.
 **Remember: passing tests and CI are necessary but not sufficient. Production
 readiness is established only by an authorized operator completing this runbook
 with verified backup evidence and explicit sign-off.**
+
+## JP-029 — Backup and migration readiness gate
+
+Before applying migration 0005 or 0006 to production, an authorized operator
+must complete this exact sequence:
+
+1. Change approval/ticket and maintenance window.
+2. Take a fresh verified production backup using the encrypted workflow; confirm
+   the encrypted `.age` artifact and checksum exist.
+3. Download the artifact, verify `.age.sha256`, decrypt offline with the private
+   age identity, restore into a disposable PostgreSQL database, and run
+   `scripts/verify-backup.mjs` successfully against that exact backup.
+4. Run read-only production preflight SQL (table existence, grants, RLS state).
+5. Confirm the application database role is owner/superuser or bypasses RLS;
+   default-deny RLS in 0005 must not break server-side operations.
+6. Apply migration 0005 only after all preconditions pass and confirm RLS is
+   enabled on users, company_career_pages, worker_status, app_meta and
+   company_reviews.
+7. Apply migration 0006 only after verifying `automation_tasks` exists; confirm
+   `worker_dispatch_outbox` columns, indexes, FK and RLS.
+8. Configure `GITHUB_WORKER_DISPATCH_TOKEN` in Vercel only at the approved cloud
+   integration stage; never set `GITHUB_API_URL` in production.
+9. Deploy only after the above checks and run application smoke tests.
+
+Do not apply either migration from an agent session. Do not upload plaintext
+backups. Do not promote a preview deployment automatically.
