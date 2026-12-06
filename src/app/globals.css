@@ -1129,7 +1129,7 @@ html.viewport-repaint body {
 .jp-crowd-hero {
   position: relative;
   isolation: isolate;
-  min-height: 820px;
+  min-height: 900px;
   padding: 58px 24px 0;
   overflow: hidden;
   background:
@@ -1234,7 +1234,7 @@ html.viewport-repaint body {
   height: 430px;
   overflow: hidden;
   pointer-events: none;
-  mask-image: linear-gradient(to bottom, transparent 0%, black 13%, black 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, black 3%, black 100%);
 }
 .jp-crowd-floor {
   position: absolute;
@@ -1389,7 +1389,7 @@ html.viewport-repaint body {
   position: absolute;
   z-index: 8;
   left: calc(50% + 38px);
-  top: 72%;
+  top: 80%;
   width: 236px;
   min-height: 136px;
   padding: 12px 14px 10px;
@@ -1426,13 +1426,13 @@ html.viewport-repaint body {
 }
 
 @media (max-width: 900px) {
-  .jp-crowd-hero { min-height: 830px; padding-top: 54px; }
+  .jp-crowd-hero { min-height: 900px; padding-top: 54px; }
   .jp-crowd-hero__content { width: min(100%, 760px); }
   .jp-crowd-hero__content h1 { font-size: clamp(55px, 9vw, 76px); }
   .jp-crowd-stage { height: 420px; }
 }
 @media (max-width: 640px) {
-  .jp-crowd-hero { min-height: 845px; padding: 45px 18px 0; }
+  .jp-crowd-hero { min-height: 920px; padding: 45px 18px 0; }
   .jp-crowd-kicker { font-size: 8px; letter-spacing: 0.14em; }
   .jp-crowd-hero__content h1 { max-width: 520px; margin-top: 17px; font-size: clamp(44px, 12.2vw, 63px); line-height: 1.02; }
   .jp-crowd-lead { max-width: 500px; margin-top: 16px; font-size: 12px; line-height: 1.7; }
@@ -1443,7 +1443,7 @@ html.viewport-repaint body {
   .jp-crowd-person:nth-child(n+25) { display: none; }
   .jp-crowd-insight { top: 48%; width: min(248px, calc(100vw - 58px)); }
   .jp-crowd-hub { top: 75%; width: 42px; height: 42px; border-radius: 12px; }
-  .jp-crowd-review { left: 50%; top: 75%; width: min(226px, calc(100vw - 96px)); transform: translate(-50%, -50%) translateY(8px) scale(0.96); }
+  .jp-crowd-review { left: 50%; top: 83%; width: min(226px, calc(100vw - 96px)); transform: translate(-50%, -50%) translateY(8px) scale(0.96); }
   .jp-crowd-review[data-visible="1"] { transform: translate(-50%, -50%) scale(1); }
   .jp-crowd-review__top { font-size: 7px; }
   .jp-crowd-review > strong { font-size: 10px; }
@@ -1464,5 +1464,74 @@ html.viewport-repaint body {
   .jp-crowd-signal,
   .jp-crowd-insight,
   .jp-crowd-review { transition: none !important; }
-  .jp-crowd-person { will-change: auto; }
+}
+
+
+/* Persistent role cards travel with four dedicated walkers. */
+.jp-crowd-person--featured {
+  opacity: 1;
+}
+.jp-crowd-person__offer {
+  position: absolute;
+  z-index: 5;
+  display: block;
+  width: 166px;
+  min-height: 43px;
+  padding: 6px 9px 7px;
+  border: 1px solid rgba(75, 200, 162, 0.42);
+  border-radius: 9px;
+  color: #edf4e8;
+  background: rgba(13, 25, 17, 0.97);
+  box-shadow: 0 10px 24px -13px rgba(0, 0, 0, 0.92), 0 0 16px -13px rgba(75, 200, 162, 0.72);
+  text-align: left;
+  white-space: normal;
+  transform: translateX(-50%);
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+}
+.jp-crowd-person__offer-tag {
+  display: block;
+  margin-bottom: 2px;
+  color: #74d8b1;
+  font-size: 7px;
+  font-weight: 850;
+  letter-spacing: 0.1em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+.jp-crowd-person__offer strong {
+  display: block;
+  overflow: hidden;
+  color: #f2f5e9;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.22;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jp-crowd-person__offer small {
+  display: block;
+  overflow: hidden;
+  margin-top: 2px;
+  color: #a6b6a8;
+  font-size: 7px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jp-crowd-person.is-selected .jp-crowd-person__offer {
+  border-color: rgba(211, 237, 119, 0.78);
+  box-shadow: 0 10px 26px -13px rgba(0, 0, 0, 0.92), 0 0 20px -11px rgba(211, 237, 119, 0.62);
+}
+
+@media (max-width: 640px) {
+  .jp-crowd-person__offer {
+    width: 138px;
+    min-height: 43px;
+    padding: 5px 7px 6px;
+    border-radius: 8px;
+  }
+  .jp-crowd-person__offer-tag { font-size: 6px; }
+  .jp-crowd-person__offer strong { font-size: 8.5px; }
+  .jp-crowd-person__offer small { font-size: 6.5px; }
 }
