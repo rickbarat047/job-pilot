@@ -1129,7 +1129,7 @@ html.viewport-repaint body {
 .jp-crowd-hero {
   position: relative;
   isolation: isolate;
-  min-height: 860px;
+  min-height: 900px;
   padding: 58px 24px 0;
   overflow: hidden;
   background:
@@ -1426,7 +1426,7 @@ html.viewport-repaint body {
 }
 
 @media (max-width: 900px) {
-  .jp-crowd-hero { min-height: 830px; padding-top: 54px; }
+  .jp-crowd-hero { min-height: 900px; padding-top: 54px; }
   .jp-crowd-hero__content { width: min(100%, 760px); }
   .jp-crowd-hero__content h1 { font-size: clamp(55px, 9vw, 76px); }
   .jp-crowd-stage { height: 420px; }
