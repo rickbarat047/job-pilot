@@ -1,6 +1,13 @@
 import Link from "next/link";
+import { MarketingNav } from "@/components/marketing-nav";
 
 export const metadata = { title: "Privacy policy — JobPilot AI" };
+
+const navLinks = [
+  { label: "Home", href: "/#main" },
+  { label: "How it works", href: "/#how-it-works" },
+  { label: "Android app", href: "/download/android" },
+];
 
 const sections = [
   {
@@ -35,32 +42,43 @@ const sections = [
     title: "Your controls",
     body: [
       "You can update your profile, upload or replace your CV, pause or stop automation, and manage every application yourself.",
-      "You can delete your account and associated data from Settings, or follow the public instructions on our account deletion page.",
+      "You can delete your account and associated data from Settings, or follow the account deletion instructions below.",
     ],
   },
 ];
 
 export default function PrivacyPage() {
   return (
-    <main className="min-h-dvh">
-      <div className="mx-auto max-w-2xl px-5 py-14 sm:px-6">
-        <Link href="/" className="inline-block rounded-lg px-2 py-2 -ml-2 text-sm text-muted-foreground transition-colors hover:text-foreground">← Back to home</Link>
-        <h1 className="mt-5 font-display text-4xl font-semibold tracking-[-0.02em]">Privacy policy</h1>
-        <p className="mt-3 text-muted-foreground">Plain language, because your data deserves it.</p>
-        <div className="mt-9 space-y-8">
+    <main id="main" className="marketing-theme jp-legal-page">
+      <MarketingNav links={navLinks} />
+      <article className="jp-legal-content">
+        <Link href="/" className="jp-legal-back">← Back to home</Link>
+        <p className="jp-eyebrow" style={{ marginTop: 35 }}>Privacy & data</p>
+        <h1>Privacy policy</h1>
+        <p className="jp-legal-intro">Plain language, because your data deserves it.</p>
+        <div className="jp-legal-sections">
           {sections.map((section) => (
             <section key={section.title}>
-              <h2 className="font-display text-xl font-semibold tracking-tight">{section.title}</h2>
-              <div className="mt-2.5 space-y-2.5 text-sm leading-relaxed text-muted-foreground">
-                {section.body.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
-              </div>
+              <h2>{section.title}</h2>
+              {section.body.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
             </section>
           ))}
         </div>
-        <p className="mt-10 border-t border-border pt-5 text-sm text-muted-foreground">
-          <Link className="underline underline-offset-4 hover:text-foreground" href="/account-deletion">Account deletion instructions</Link>
+        <p className="jp-legal-intro" style={{ marginTop: 24 }}>
+          Need to delete your account? Follow the <Link href="/account-deletion" style={{ textDecoration: "underline" }}>account deletion instructions</Link>.
         </p>
-      </div>
+      </article>
+      <footer className="jp-footer">
+        <div className="jp-container jp-footer-top">
+          <Link href="/" className="jp-footer-brand" aria-label="JobPilot AI home"><span>J</span><strong>JobPilot AI</strong></Link>
+          <p>Career momentum, with you in control.</p>
+          <nav aria-label="Footer">
+            <Link href="/download/android">Android app</Link>
+            <Link href="/terms">Terms</Link>
+            <Link href="/login">Sign in</Link>
+          </nav>
+        </div>
+      </footer>
     </main>
   );
 }
