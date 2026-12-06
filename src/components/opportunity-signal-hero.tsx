@@ -114,10 +114,8 @@ export function OpportunitySignalHero() {
     const canvas = root?.querySelector<HTMLCanvasElement>(".jp-crowd-canvas");
     const review = root?.querySelector<HTMLElement>(".jp-crowd-review");
     const peopleLayer = root?.querySelector<HTMLElement>(".jp-crowd-people");
-    const motionToggle = root?.querySelector<HTMLButtonElement>("[data-crowd-motion-toggle]");
-    const motionToggleLabel = motionToggle?.querySelector<HTMLElement>("[data-crowd-motion-label]");
 
-    if (!root || !stage || !canvas || !peopleLayer || !review || !motionToggle) {
+    if (!root || !stage || !canvas || !peopleLayer || !review) {
       return;
     }
 
@@ -127,7 +125,6 @@ export function OpportunitySignalHero() {
     );
     if (personElements.length === 0) return;
 
-    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const smallScreen = () => stage.clientWidth < 540;
     const offerWidth = () => (smallScreen() ? 138 : 166);
 
@@ -141,7 +138,6 @@ export function OpportunitySignalHero() {
     let opportunityCursor = 0;
     let active: ActiveSignal | null = null;
     let isDisposed = false;
-    let motionEnabled = !prefersReducedMotion;
 
     let seed = 91731;
     const random = () => {
@@ -280,10 +276,6 @@ export function OpportunitySignalHero() {
       });
       people.forEach((person) => drawPerson(person, elapsed));
 
-      if (!motionEnabled && context) {
-        context.clearRect(0, 0, width, height);
-        drawStaticPath(context, active?.person ?? people.find((person) => person.offerIndex === 0) ?? people[0]);
-      }
     };
 
     const headPosition = (person: Person) => ({
@@ -371,22 +363,6 @@ export function OpportunitySignalHero() {
       }
     };
 
-    function drawStaticPath(ctx: CanvasRenderingContext2D, person: Person) {
-      const head = headPosition(person);
-      const endX = width / 2;
-      const endY = height * 0.72;
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(head.x, head.y);
-      ctx.quadraticCurveTo(width * 0.44, height * 0.35, endX, endY);
-      ctx.strokeStyle = "rgba(75, 200, 162, 0.7)";
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([4, 6]);
-      ctx.stroke();
-      ctx.restore();
-      drawDocument(ctx, endX, endY, 0, 0.82);
-    }
-
     const startSignal = (now: number) => {
       const featuredPeople = people.filter((person) => person.offerIndex >= 0);
       if (featuredPeople.length === 0) return;
@@ -405,7 +381,7 @@ export function OpportunitySignalHero() {
     };
 
     const animateFrame = (timestamp: number) => {
-      if (isDisposed || !motionEnabled) {
+      if (isDisposed) {
         animationFrame = 0;
         return;
       }
@@ -468,65 +444,15 @@ export function OpportunitySignalHero() {
       animationFrame = requestAnimationFrame(animateFrame);
     };
 
-    const syncMotionToggle = () => {
-      motionToggle.setAttribute("aria-pressed", String(motionEnabled));
-      motionToggle.setAttribute(
-        "aria-label",
-        motionEnabled ? "Pause the hero animation" : "Play the hero animation",
-      );
-      if (motionToggleLabel) {
-        motionToggleLabel.textContent = motionEnabled ? "Pause animation" : "Play animation";
-      }
-    };
-
-    const startAnimation = () => {
-      if (isDisposed || !motionEnabled || animationFrame) return;
-      previousFrame = performance.now();
-      animationFrame = requestAnimationFrame(animateFrame);
-    };
-
-    const onMotionToggle = () => {
-      motionEnabled = !motionEnabled;
-      syncMotionToggle();
-
-      if (motionEnabled) {
-        startAnimation();
-      } else {
-        cancelAnimationFrame(animationFrame);
-        animationFrame = 0;
-        if (context) {
-          context.clearRect(0, 0, width, height);
-          drawStaticPath(
-            context,
-            active?.person ?? people.find((person) => person.offerIndex === 0) ?? people[0],
-          );
-        }
-        setVisible(review, true);
-      }
-    };
-
     const resizeObserver =
       typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
     resizeObserver?.observe(stage);
     window.addEventListener("resize", resize, { passive: true });
-    motionToggle.addEventListener("click", onMotionToggle);
 
     resize();
     people.forEach((person) => drawPerson(person, 0));
-    syncMotionToggle();
-
-    if (motionEnabled) {
-      startAnimation();
-    } else {
-      if (context) {
-        context.clearRect(0, 0, width, height);
-        drawStaticPath(
-          context,
-          people.find((person) => person.offerIndex === 0) ?? people[0],
-        );
-      }
-      setVisible(review, true);
-    }
+    previousFrame = performance.now();
+    animationFrame = requestAnimationFrame(animateFrame);
 
     const onVisibilityChange = () => {
       previousFrame = performance.now();
@@ -538,7 +464,6 @@ export function OpportunitySignalHero() {
       cancelAnimationFrame(animationFrame);
       resizeObserver?.disconnect();
       window.removeEventListener("resize", resize);
-      motionToggle.removeEventListener("click", onMotionToggle);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, []);
@@ -572,16 +497,6 @@ export function OpportunitySignalHero() {
           <span><Check aria-hidden="true" /> Approval-first applications</span>
           <span><Check aria-hidden="true" /> Built for your next move</span>
         </div>
-        <button
-          className="jp-crowd-motion-toggle"
-          type="button"
-          data-crowd-motion-toggle
-          aria-label="Pause the hero animation"
-          aria-pressed="true"
-        >
-          <span className="jp-crowd-motion-toggle__icon" aria-hidden="true">Ⅱ</span>
-          <span data-crowd-motion-label>Pause animation</span>
-        </button>
       </div>
 
       <div className="jp-crowd-stage">
