@@ -278,6 +278,7 @@ export function OpportunitySignalHero() {
           }
         }
       });
+      people.forEach((person) => drawPerson(person, elapsed));
 
       if (!motionEnabled && context) {
         context.clearRect(0, 0, width, height);
