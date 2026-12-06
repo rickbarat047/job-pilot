@@ -16,6 +16,12 @@ export function middleware(request: NextRequest) {
   if (!request.cookies.get(SESSION_COOKIE)) {
     return NextResponse.next();
   }
+  // Native clients authenticate with an Authorization header. Browsers cannot
+  // set that header cross-origin without a CORS preflight, so it is not a CSRF
+  // vector; cookie-authenticated writes without it keep the origin check.
+  if (/^Bearer\s+\S+/i.test(request.headers.get("authorization") ?? "")) {
+    return NextResponse.next();
+  }
 
   const origin = request.headers.get("origin");
   if (!origin) {

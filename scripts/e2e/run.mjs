@@ -120,7 +120,7 @@ async function assertDisposableDatabase(pool) {
 }
 
 async function applyMigrations(pool) {
-  for (const file of ["0001_schema.sql", "0003_push_subscriptions.sql", "0006_worker_dispatch_outbox.sql"]) {
+  for (const file of ["0001_schema.sql", "0003_push_subscriptions.sql", "0006_worker_dispatch_outbox.sql", "0010_mobile_auth.sql"]) {
     const sql = readFileSync(join(repoRoot, "supabase", "migrations", file), "utf8");
     await pool.query(sql);
   }

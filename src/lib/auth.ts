@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { authenticateMobileToken, parseBearerToken } from "./mobile-auth";
 import { redirect } from "next/navigation";
 import { all, get, newId, nowIso, parseJson, run, toJson, transaction } from "./db";
 import { hashPassword, verifyPassword, validatePasswordStrength } from "./password";
@@ -142,6 +143,24 @@ export async function requireUser(): Promise<SessionUser> {
 }
 
 export async function requireApiUser(): Promise<SessionUser> {
+  // Native clients authenticate with a bearer access token and never need a
+  // browser Origin header. Browser requests keep the cookie/CSRF path.
+  let bearer: string | null = null;
+  try {
+    bearer = parseBearerToken((await headers()).get("authorization"));
+  } catch {
+    bearer = null;
+  }
+  if (bearer) {
+    const context = await authenticateMobileToken(bearer);
+    if (!context) throw new AuthError("Invalid or expired access token.", 401);
+    return {
+      id: context.user.id,
+      email: context.user.email,
+      name: context.user.name,
+      createdAt: context.user.createdAt,
+    };
+  }
   const user = await getSessionUser();
   if (!user) throw new AuthError("Sign in to continue.", 401);
   return user;
