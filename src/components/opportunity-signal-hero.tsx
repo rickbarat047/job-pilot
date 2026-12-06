@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
-import { ArrowRight, ArrowUpRight, Check, Sparkles } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { ArrowRight, ArrowUpRight, Check } from "lucide-react";
 
 const ASSET_ROOT =
   "https://wbarljqnwyapytycfglm.supabase.co/storage/v1/object/public/canvas_assets/c5b084d7-d978-4942-8775-19c92226e9c1";
@@ -69,9 +69,14 @@ const OPPORTUNITIES: Opportunity[] = [
   },
 ];
 
+const OFFER_LANE_TOPS = [14, 70, 126, 182] as const;
+const OFFER_CARD_OFFSET = 52;
+
 type Person = {
   el: HTMLElement;
   image: HTMLImageElement;
+  offer: HTMLElement | null;
+  offerIndex: number;
   x: number;
   groundY: number;
   width: number;
@@ -87,7 +92,6 @@ type Person = {
 
 type ActiveSignal = {
   person: Person;
-  opportunity: Opportunity;
   startedAt: number;
 };
 
@@ -98,24 +102,22 @@ const easeInOut = (value: number) =>
 
 /**
  * JobPilot adaptation of the crowd-and-signal hero supplied by the user.
- * The moving figures and example roles are illustrative. No application is
- * sent; the sequence ends with drafts ready for the user's review.
+ * Four featured walkers carry their own persistent opportunity labels.
+ * Every role shown is illustrative; no application is sent automatically.
  */
 export function OpportunitySignalHero() {
   const rootRef = useRef<HTMLElement>(null);
-  const [activeOpportunity, setActiveOpportunity] = useState(OPPORTUNITIES[0]);
 
   useEffect(() => {
     const root = rootRef.current;
     const stage = root?.querySelector<HTMLElement>(".jp-crowd-stage");
     const canvas = root?.querySelector<HTMLCanvasElement>(".jp-crowd-canvas");
-    const signal = root?.querySelector<HTMLElement>(".jp-crowd-signal");
-    const insight = root?.querySelector<HTMLElement>(".jp-crowd-insight");
-    const insightText = root?.querySelector<HTMLElement>(".jp-crowd-insight__text");
     const review = root?.querySelector<HTMLElement>(".jp-crowd-review");
     const peopleLayer = root?.querySelector<HTMLElement>(".jp-crowd-people");
+    const motionToggle = root?.querySelector<HTMLButtonElement>("[data-crowd-motion-toggle]");
+    const motionToggleLabel = motionToggle?.querySelector<HTMLElement>("[data-crowd-motion-label]");
 
-    if (!root || !stage || !canvas || !peopleLayer || !signal || !insight || !insightText || !review) {
+    if (!root || !stage || !canvas || !peopleLayer || !review || !motionToggle) {
       return;
     }
 
@@ -125,8 +127,9 @@ export function OpportunitySignalHero() {
     );
     if (personElements.length === 0) return;
 
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const smallScreen = () => stage.clientWidth < 540;
+    const offerWidth = () => (smallScreen() ? 138 : 166);
 
     let width = stage.clientWidth;
     let height = stage.clientHeight;
@@ -138,6 +141,7 @@ export function OpportunitySignalHero() {
     let opportunityCursor = 0;
     let active: ActiveSignal | null = null;
     let isDisposed = false;
+    let motionEnabled = !prefersReducedMotion;
 
     let seed = 91731;
     const random = () => {
@@ -150,6 +154,8 @@ export function OpportunitySignalHero() {
     const people: Person[] = personElements.map((el, index) => ({
       el,
       image: el.querySelector("img") as HTMLImageElement,
+      offer: el.querySelector<HTMLElement>("[data-crowd-offer]"),
+      offerIndex: Number(el.dataset.offerIndex ?? -1),
       x: 0,
       groundY: 0,
       width: 0,
@@ -167,27 +173,63 @@ export function OpportunitySignalHero() {
       element.dataset.visible = visible ? "1" : "0";
     };
 
+    const setPersonSizeAndLane = (person: Person) => {
+      const compact = smallScreen();
+      const featured = person.offerIndex >= 0;
+      person.width = featured
+        ? (compact ? 56 : 76) + person.depth * (compact ? 18 : 30)
+        : (compact ? 53 : 78) + person.depth * (compact ? 48 : 83);
+      person.height = person.width * 1.35;
+
+      if (featured) {
+        person.groundY =
+          OFFER_LANE_TOPS[person.offerIndex] + person.height * 0.78 + OFFER_CARD_OFFSET;
+        if (person.offer) {
+          person.offer.style.left = person.width / 2 + "px";
+          person.offer.style.top = (person.height * 0.22 - OFFER_CARD_OFFSET) + "px";
+        }
+      } else {
+        person.groundY = height * (0.42 + person.depth * 0.42);
+      }
+
+      person.el.style.width = person.width.toFixed(1) + "px";
+      person.el.style.height = person.height.toFixed(1) + "px";
+    };
+
     const placePerson = (person: Person, anywhere: boolean) => {
       const compact = smallScreen();
-      person.depth = 0.2 + random() * 0.8;
-      person.width = (compact ? 53 : 78) + person.depth * (compact ? 48 : 83);
-      person.height = person.width * 1.35;
+      const featured = person.offerIndex >= 0;
+      const featuredDepths = [0.28, 0.44, 0.60, 0.76];
+
+      person.depth = featured
+        ? featuredDepths[person.offerIndex]
+        : 0.2 + random() * 0.8;
+      setPersonSizeAndLane(person);
+
       person.direction = random() < 0.5 ? 1 : -1;
       person.x = anywhere
         ? random() * width
         : person.direction > 0
           ? -person.width
           : width + person.width;
-      person.groundY = height * (0.42 + person.depth * 0.42);
-      person.speed = (compact ? 20 : 24) + random() * (compact ? 27 : 38);
+
+      if (featured) {
+        const edge = offerWidth() / 2 + 8;
+        person.x = Math.max(edge, Math.min(width - edge, person.x));
+        person.speed = (compact ? 13 : 17) + random() * (compact ? 9 : 13);
+        person.el.classList.add("jp-crowd-person--featured");
+        person.el.style.zIndex = String(88 + person.offerIndex);
+      } else {
+        person.speed = (compact ? 20 : 24) + random() * (compact ? 27 : 38);
+        person.el.classList.remove("jp-crowd-person--featured");
+        person.el.style.zIndex = String(Math.round(person.depth * 70));
+      }
+
       person.phase = random() * Math.PI * 2;
       person.frequency = 1.4 + random() * 1.8;
       person.bob = 0;
       person.state = "walking";
       person.el.classList.remove("is-selected");
-      person.el.style.width = person.width.toFixed(1) + "px";
-      person.el.style.height = person.height.toFixed(1) + "px";
-      person.el.style.zIndex = String(Math.round(person.depth * 70));
       person.image.src = PEOPLE[(random() * PEOPLE.length) | 0];
       person.image.style.filter =
         "blur(" + ((1 - person.depth) * 0.75).toFixed(2) + "px) brightness(" +
@@ -198,13 +240,14 @@ export function OpportunitySignalHero() {
 
     const drawPerson = (person: Person, now: number) => {
       const walk = Math.sin(now * Math.PI * person.frequency + person.phase);
+      const featured = person.offerIndex >= 0;
       person.bob =
-        -Math.abs(walk) * (1.2 + person.depth * 2.2) *
+        -Math.abs(walk) * (featured ? 1.1 : 1.2 + person.depth * 2.2) *
         (person.state === "selected" ? 0.2 : 1);
 
       const x = person.x - person.width / 2;
       const y = person.groundY - person.height + person.bob;
-      const lean = person.state === "selected" ? 0 : walk * 0.65;
+      const lean = featured || person.state === "selected" ? 0 : walk * 0.65;
 
       person.el.style.transform =
         "translate3d(" + x.toFixed(1) + "px, " + y.toFixed(1) +
@@ -223,55 +266,23 @@ export function OpportunitySignalHero() {
       context?.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
 
       people.forEach((person) => {
-        if (person.width === 0) placePerson(person, true);
-        else {
-          person.x = Math.min(width + person.width, Math.max(-person.width, person.x));
-          person.groundY = height * (0.42 + person.depth * 0.42);
-          person.width = (smallScreen() ? 53 : 78) + person.depth * (smallScreen() ? 48 : 83);
-          person.height = person.width * 1.35;
-          person.el.style.width = person.width + "px";
-          person.el.style.height = person.height + "px";
+        if (person.width === 0) {
+          placePerson(person, true);
+        } else {
+          setPersonSizeAndLane(person);
+          if (person.offerIndex >= 0) {
+            const edge = offerWidth() / 2 + 8;
+            person.x = Math.max(edge, Math.min(width - edge, person.x));
+          } else {
+            person.x = Math.min(width + person.width, Math.max(-person.width, person.x));
+          }
         }
       });
 
-      if (reducedMotion && context) drawStaticPath(context);
-    };
-
-    const choosePerson = () => {
-      const candidates = people.filter(
-        (person) =>
-          person.state === "walking" &&
-          person.depth > 0.43 &&
-          person.x > width * 0.13 &&
-          person.x < width * 0.87,
-      );
-      if (candidates.length > 0) {
-        const middle = width / 2;
-        candidates.sort(
-          (a, b) =>
-            Math.abs(a.x - middle) - Math.abs(b.x - middle),
-        );
-        return candidates[Math.min(candidates.length - 1, Math.floor(random() * Math.min(5, candidates.length)))];
+      if (!motionEnabled && context) {
+        context.clearRect(0, 0, width, height);
+        drawStaticPath(context, active?.person ?? people.find((person) => person.offerIndex === 0) ?? people[0]);
       }
-      return people[Math.floor(random() * people.length)];
-    };
-
-    const startSignal = (now: number) => {
-      const person = choosePerson();
-      const opportunity = OPPORTUNITIES[opportunityCursor++ % OPPORTUNITIES.length];
-
-      person.state = "selected";
-      person.el.classList.add("is-selected");
-      person.el.style.zIndex = "120";
-      person.image.style.filter = "drop-shadow(0 0 13px rgba(75, 200, 162, 0.56))";
-      setActiveOpportunity(opportunity);
-
-      active = { person, opportunity, startedAt: now };
-      nextSignalAt = now + 8.25;
-      insightText.textContent = "";
-      setVisible(signal, false);
-      setVisible(insight, false);
-      setVisible(review, false);
     };
 
     const headPosition = (person: Person) => ({
@@ -359,14 +370,13 @@ export function OpportunitySignalHero() {
       }
     };
 
-    function drawStaticPath(ctx: CanvasRenderingContext2D) {
-      const headX = width * 0.32;
-      const headY = height * 0.49;
+    function drawStaticPath(ctx: CanvasRenderingContext2D, person: Person) {
+      const head = headPosition(person);
       const endX = width / 2;
       const endY = height * 0.72;
       ctx.save();
       ctx.beginPath();
-      ctx.moveTo(headX, headY);
+      ctx.moveTo(head.x, head.y);
       ctx.quadraticCurveTo(width * 0.44, height * 0.35, endX, endY);
       ctx.strokeStyle = "rgba(75, 200, 162, 0.7)";
       ctx.lineWidth = 1.5;
@@ -374,19 +384,30 @@ export function OpportunitySignalHero() {
       ctx.stroke();
       ctx.restore();
       drawDocument(ctx, endX, endY, 0, 0.82);
-      people[0].el.classList.add("is-selected");
-      people[0].el.style.zIndex = "120";
     }
 
-    const updateBubble = (person: Person) => {
-      const head = headPosition(person);
-      signal.style.transform =
-        "translate3d(" + head.x.toFixed(1) + "px, " +
-        (head.y - 10).toFixed(1) + "px, 0) translate(-50%, -100%)";
+    const startSignal = (now: number) => {
+      const featuredPeople = people.filter((person) => person.offerIndex >= 0);
+      if (featuredPeople.length === 0) return;
+
+      const person = featuredPeople[opportunityCursor % featuredPeople.length];
+      opportunityCursor += 1;
+
+      person.state = "selected";
+      person.el.classList.add("is-selected");
+      person.el.style.zIndex = "126";
+      person.image.style.filter = "drop-shadow(0 0 13px rgba(75, 200, 162, 0.56))";
+
+      active = { person, startedAt: now };
+      nextSignalAt = now + 8.25;
+      setVisible(review, false);
     };
 
     const animateFrame = (timestamp: number) => {
-      if (isDisposed) return;
+      if (isDisposed || !motionEnabled) {
+        animationFrame = 0;
+        return;
+      }
       if (document.hidden) {
         animationFrame = requestAnimationFrame(animateFrame);
         previousFrame = timestamp;
@@ -398,13 +419,23 @@ export function OpportunitySignalHero() {
       elapsed += delta;
 
       for (const person of people) {
-        if (person.state === "walking") {
+        if (person.offerIndex >= 0) {
+          const edge = offerWidth() / 2 + 8;
+          person.x += person.direction * person.speed * delta;
+          if (person.x < edge) {
+            person.x = edge;
+            person.direction = 1;
+            person.image.style.transform = "scaleX(1)";
+          } else if (person.x > width - edge) {
+            person.x = width - edge;
+            person.direction = -1;
+            person.image.style.transform = "scaleX(-1)";
+          }
+        } else {
           person.x += person.direction * person.speed * delta;
           if (person.x > width + person.width || person.x < -person.width) {
             placePerson(person, false);
           }
-        } else {
-          person.x += person.direction * person.speed * 0.08 * delta;
         }
         drawPerson(person, elapsed);
       }
@@ -417,34 +448,18 @@ export function OpportunitySignalHero() {
 
       if (active) {
         const age = elapsed - active.startedAt;
-        updateBubble(active.person);
         drawPath(elapsed, active);
-
-        setVisible(signal, age >= 0.65 && age < 6.75);
-        setVisible(insight, age >= 1.55 && age < 6.85);
         setVisible(review, age >= 3.95 && age < 7.1);
-
-        if (age >= 1.55 && age < 2.7) {
-          const count = Math.min(
-            active.opportunity.insight.length,
-            Math.floor(((age - 1.55) / 0.9) * active.opportunity.insight.length),
-          );
-          insightText.textContent = active.opportunity.insight.slice(0, count);
-        } else if (age >= 2.7) {
-          insightText.textContent = active.opportunity.insight;
-        }
 
         if (age >= 7.15) {
           active.person.state = "walking";
           active.person.el.classList.remove("is-selected");
-          active.person.el.style.zIndex = String(Math.round(active.person.depth * 70));
+          active.person.el.style.zIndex = String(88 + active.person.offerIndex);
           active.person.image.style.filter =
             "blur(" + ((1 - active.person.depth) * 0.75).toFixed(2) + "px) brightness(" +
             (0.68 + active.person.depth * 0.32).toFixed(2) + ") saturate(" +
             (0.65 + active.person.depth * 0.35).toFixed(2) + ")";
           active = null;
-          setVisible(signal, false);
-          setVisible(insight, false);
           setVisible(review, false);
         }
       }
@@ -452,40 +467,64 @@ export function OpportunitySignalHero() {
       animationFrame = requestAnimationFrame(animateFrame);
     };
 
+    const syncMotionToggle = () => {
+      motionToggle.setAttribute("aria-pressed", String(motionEnabled));
+      motionToggle.setAttribute(
+        "aria-label",
+        motionEnabled ? "Pause the hero animation" : "Play the hero animation",
+      );
+      if (motionToggleLabel) {
+        motionToggleLabel.textContent = motionEnabled ? "Pause animation" : "Play animation";
+      }
+    };
+
+    const startAnimation = () => {
+      if (isDisposed || !motionEnabled || animationFrame) return;
+      previousFrame = performance.now();
+      animationFrame = requestAnimationFrame(animateFrame);
+    };
+
+    const onMotionToggle = () => {
+      motionEnabled = !motionEnabled;
+      syncMotionToggle();
+
+      if (motionEnabled) {
+        startAnimation();
+      } else {
+        cancelAnimationFrame(animationFrame);
+        animationFrame = 0;
+        if (context) {
+          context.clearRect(0, 0, width, height);
+          drawStaticPath(
+            context,
+            active?.person ?? people.find((person) => person.offerIndex === 0) ?? people[0],
+          );
+        }
+        setVisible(review, true);
+      }
+    };
+
     const resizeObserver =
       typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
     resizeObserver?.observe(stage);
     window.addEventListener("resize", resize, { passive: true });
+    motionToggle.addEventListener("click", onMotionToggle);
 
     resize();
     people.forEach((person) => drawPerson(person, 0));
+    syncMotionToggle();
 
-    if (reducedMotion) {
-      const person = people[0];
-      person.x = width * 0.32;
-      person.groundY = height * 0.82;
-      person.width = smallScreen() ? 85 : 125;
-      person.height = person.width * 1.35;
-      person.state = "selected";
-      person.el.style.width = person.width + "px";
-      person.el.style.height = person.height + "px";
-      person.el.style.zIndex = "120";
-      person.el.classList.add("is-selected");
-      person.el.style.transform =
-        "translate3d(" + (person.x - person.width / 2).toFixed(1) + "px, " +
-        (person.groundY - person.height).toFixed(1) + "px, 0)";
-      signal.style.transform =
-        "translate3d(" + person.x + "px, " +
-        (person.groundY - person.height * 0.8 - 10).toFixed(1) +
-        "px, 0) translate(-50%, -100%)";
-      insightText.textContent = OPPORTUNITIES[0].insight;
-      setActiveOpportunity(OPPORTUNITIES[0]);
-      setVisible(signal, true);
-      setVisible(insight, true);
-      setVisible(review, true);
-      if (context) drawStaticPath(context);
+    if (motionEnabled) {
+      startAnimation();
     } else {
-      animationFrame = requestAnimationFrame(animateFrame);
+      if (context) {
+        context.clearRect(0, 0, width, height);
+        drawStaticPath(
+          context,
+          people.find((person) => person.offerIndex === 0) ?? people[0],
+        );
+      }
+      setVisible(review, true);
     }
 
     const onVisibilityChange = () => {
@@ -498,6 +537,7 @@ export function OpportunitySignalHero() {
       cancelAnimationFrame(animationFrame);
       resizeObserver?.disconnect();
       window.removeEventListener("resize", resize);
+      motionToggle.removeEventListener("click", onMotionToggle);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, []);
@@ -531,56 +571,60 @@ export function OpportunitySignalHero() {
           <span><Check aria-hidden="true" /> Approval-first applications</span>
           <span><Check aria-hidden="true" /> Built for your next move</span>
         </div>
+        <button
+          className="jp-crowd-motion-toggle"
+          type="button"
+          data-crowd-motion-toggle
+          aria-label="Pause the hero animation"
+          aria-pressed="true"
+        >
+          <span className="jp-crowd-motion-toggle__icon" aria-hidden="true">Ⅱ</span>
+          <span data-crowd-motion-label>Pause animation</span>
+        </button>
       </div>
 
-      <div className="jp-crowd-stage" aria-hidden="true">
-        <div className="jp-crowd-floor" />
-        <div className="jp-crowd-people">
-          {Array.from({ length: 34 }, (_, index) => (
-            <div className="jp-crowd-person" data-crowd-person key={index}>
-              <span className="jp-crowd-person__fallback" />
-              <img src={PEOPLE[index % PEOPLE.length]} alt="" draggable={false} decoding="async" />
-              <span className="jp-crowd-person__match"><Check aria-hidden="true" /></span>
-            </div>
-          ))}
+      <div className="jp-crowd-stage">
+        <div className="jp-crowd-floor" aria-hidden="true" />
+        <div className="jp-crowd-people" aria-hidden="true">
+          {Array.from({ length: 34 }, (_, index) => {
+            const opportunity = OPPORTUNITIES[index] ?? null;
+            return (
+              <div
+                className={"jp-crowd-person" + (opportunity ? " jp-crowd-person--featured" : "")}
+                data-crowd-person
+                data-offer-index={opportunity ? index : undefined}
+                key={index}
+              >
+                <span className="jp-crowd-person__fallback" />
+                <img src={PEOPLE[index % PEOPLE.length]} alt="" draggable={false} decoding="async" />
+                {opportunity && (
+                  <span className="jp-crowd-person__offer" data-crowd-offer>
+                    <span className="jp-crowd-person__offer-tag">{opportunity.tag}</span>
+                    <strong>{opportunity.role}</strong>
+                    <small>{opportunity.location} · {opportunity.skills}</small>
+                  </span>
+                )}
+                <span className="jp-crowd-person__match"><Check aria-hidden="true" /></span>
+              </div>
+            );
+          })}
         </div>
-        <canvas className="jp-crowd-canvas" />
-        <div className="jp-crowd-signal" data-visible="0">
-          <span className="jp-crowd-signal__dot" />
-          <span className="jp-crowd-signal__tag">{activeOpportunity.tag}</span>
-          <strong>{activeOpportunity.role}</strong>
-          <small>{activeOpportunity.location} · {activeOpportunity.skills}</small>
-        </div>
-
-        <div className="jp-crowd-insight" data-visible="0">
-          <span className="jp-crowd-insight__label"><Sparkles aria-hidden="true" /> AI · Match insight</span>
-          <p className="jp-crowd-insight__text" />
-          <span className="jp-crowd-insight__foot">Illustrative match explanation</span>
-        </div>
-
-        <div className="jp-crowd-hub"><span>J</span></div>
+        <canvas className="jp-crowd-canvas" aria-hidden="true" />
+        <div className="jp-crowd-hub" aria-hidden="true"><span>J</span></div>
         <div className="jp-crowd-review" data-visible="0">
-          <div className="jp-crowd-review__top">
-            <span><Check aria-hidden="true" /></span>
-            Preparation complete
-          </div>
+          <div className="jp-crowd-review__top"><span><Check aria-hidden="true" /></span> JobPilot workflow</div>
           <strong>Draft ready for your review</strong>
           <div className="jp-crowd-review__files">
-            <span><i /> Resume draft</span>
-            <span><i /> Cover letter draft</span>
+            <span><i /> Tailored CV draft</span>
+            <span><i /> Application notes</span>
           </div>
-          <div className="jp-crowd-review__foot">Review before submitting</div>
+          <div className="jp-crowd-review__foot">Nothing is submitted without your approval</div>
         </div>
       </div>
 
-      <p className="sr-only">
-        An illustrative animation shows a stream of people, a relevant role being highlighted,
-        a profile-based match explanation, and application drafts arriving for your review.
-        The animation does not submit an application.
-      </p>
-      <span className="jp-crowd-hero__bottomline" aria-hidden="true">
-        An opportunity is only a start. Your next move stays yours.
-      </span>
+      <div className="jp-crowd-hero__bottomline">
+        Relevant roles · Clear match signals · Your approval, always
+      </div>
     </section>
   );
 }
