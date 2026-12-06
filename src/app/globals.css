@@ -1535,3 +1535,25 @@ html.viewport-repaint body {
   .jp-crowd-person__offer strong { font-size: 8.5px; }
   .jp-crowd-person__offer small { font-size: 6.5px; }
 }
+
+
+/* iOS/mobile crowd animation rendering guard.
+   Avoid filtered SVG compositing and masked-layer seams on small screens. */
+@media (max-width: 640px) {
+  .jp-crowd-stage {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .jp-crowd-person {
+    will-change: auto;
+  }
+  .jp-crowd-person img,
+  .jp-crowd-person.is-selected img {
+    -webkit-filter: none !important;
+    filter: none !important;
+  }
+  .jp-crowd-person__offer {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
