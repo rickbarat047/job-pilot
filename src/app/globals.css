@@ -1464,7 +1464,6 @@ html.viewport-repaint body {
   .jp-crowd-signal,
   .jp-crowd-insight,
   .jp-crowd-review { transition: none !important; }
-  .jp-crowd-person { will-change: auto; }
 }
 
 
@@ -1525,42 +1524,6 @@ html.viewport-repaint body {
   box-shadow: 0 10px 26px -13px rgba(0, 0, 0, 0.92), 0 0 20px -11px rgba(211, 237, 119, 0.62);
 }
 
-.jp-crowd-motion-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  min-height: 26px;
-  margin: 13px auto 0;
-  padding: 5px 10px;
-  border: 1px solid rgba(180, 191, 179, 0.18);
-  border-radius: 999px;
-  color: #9eafa2;
-  background: rgba(16, 27, 20, 0.52);
-  font-size: 9px;
-  font-weight: 650;
-  letter-spacing: 0.025em;
-  cursor: pointer;
-  transition: border-color 180ms ease, color 180ms ease, background 180ms ease;
-}
-.jp-crowd-motion-toggle:hover {
-  border-color: rgba(75, 200, 162, 0.4);
-  color: #dce8db;
-  background: rgba(25, 43, 31, 0.72);
-}
-.jp-crowd-motion-toggle:focus-visible {
-  outline: 2px solid var(--jp-lime);
-  outline-offset: 3px;
-}
-.jp-crowd-motion-toggle__icon {
-  width: 14px;
-  color: var(--jp-emerald);
-  font-size: 12px;
-  font-weight: 850;
-  line-height: 1;
-  text-align: center;
-}
-
 @media (max-width: 640px) {
   .jp-crowd-person__offer {
     width: 138px;
@@ -1571,5 +1534,4 @@ html.viewport-repaint body {
   .jp-crowd-person__offer-tag { font-size: 6px; }
   .jp-crowd-person__offer strong { font-size: 8.5px; }
   .jp-crowd-person__offer small { font-size: 6.5px; }
-  .jp-crowd-motion-toggle { margin-top: 11px; font-size: 8px; }
 }
