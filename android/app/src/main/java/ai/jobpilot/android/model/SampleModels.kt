@@ -7,6 +7,7 @@ package ai.jobpilot.android.model
  * is wired to the backend, and no field is trusted as real data.
  */
 data class SampleJobOpportunity(
+    val id: String,
     val role: String,
     val company: String,
     val location: String,

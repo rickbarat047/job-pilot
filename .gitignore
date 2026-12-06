@@ -17,6 +17,11 @@ storage/
 users/
 !src/app/(app)/admin/users/
 !src/app/api/admin/users/
+# Android source packages legitimately named data/ are not local runtime data
+!android/app/src/main/java/ai/jobpilot/android/data/
+!android/app/src/main/java/ai/jobpilot/android/data/**
+!android/app/src/test/java/ai/jobpilot/android/data/
+!android/app/src/test/java/ai/jobpilot/android/data/**
 *.db
 *.traineddata
 eng.traineddata

@@ -91,6 +91,8 @@ internal fun DiscoverScreen(
     savedJobIds: Set<String> = emptySet(),
     onToggleSaved: (String) -> Unit = {},
     onJobClick: (String) -> Unit = {},
+    selectedDestination: String = "Discover",
+    onDestinationSelected: (String) -> Unit = {},
 ) {
     PhoneFrame(usePreviewFrame) {
         Column(Modifier.fillMaxSize()) {
@@ -119,7 +121,7 @@ internal fun DiscoverScreen(
                 ActivitySection()
                 Spacer(Modifier.height(22.dp))
             }
-            DiscoverBottomBar()
+            DiscoverBottomBar(selectedDestination, onDestinationSelected)
         }
     }
 }
@@ -208,9 +210,9 @@ internal fun FeaturedCarousel(
                 FeaturedJobCard(
                     opportunity = opportunity,
                     width = cardWidth,
-                    saved = opportunity.role in savedJobIds,
-                    onToggleSaved = { onToggleSaved(opportunity.role) },
-                    onClick = { onJobClick(opportunity.role) },
+                    saved = opportunity.id in savedJobIds,
+                    onToggleSaved = { onToggleSaved(opportunity.id) },
+                    onClick = { onJobClick(opportunity.id) },
                 )
             }
         }
@@ -389,10 +391,9 @@ internal fun ApplicationTimeline() {
 
 @Composable
 internal fun DiscoverBottomBar(
-    selectedDestination: String = "Discover",
-    onDestinationSelected: (String) -> Unit = {},
+    selectedDestination: String,
+    onDestinationSelected: (String) -> Unit,
 ) {
-    var selected by rememberSaveable { mutableStateOf(selectedDestination) }
     Box(Modifier.fillMaxWidth().height(86.dp)) {
         Row(
             Modifier
@@ -403,10 +404,10 @@ internal fun DiscoverBottomBar(
                 .background(Paper),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BottomNavItem(Icons.Filled.Home, "Home", selected == "Home", { selected = "Home"; onDestinationSelected("Home") }, Modifier.weight(1f))
-            RaisedNavItem(selected = selected == "Discover", onClick = { selected = "Discover"; onDestinationSelected("Discover") })
-            BottomNavItem(Icons.AutoMirrored.Filled.List, "Applications", selected == "Applications", { selected = "Applications"; onDestinationSelected("Applications") }, Modifier.weight(1f))
-            BottomNavItem(Icons.Filled.Person, "Profile", selected == "Profile", { selected = "Profile"; onDestinationSelected("Profile") }, Modifier.weight(1f))
+            BottomNavItem(Icons.Filled.Home, "Home", selectedDestination == "Home", { onDestinationSelected("Home") }, Modifier.weight(1f))
+            RaisedNavItem(selected = selectedDestination == "Discover", onClick = { onDestinationSelected("Discover") })
+            BottomNavItem(Icons.AutoMirrored.Filled.List, "Applications", selectedDestination == "Applications", { onDestinationSelected("Applications") }, Modifier.weight(1f))
+            BottomNavItem(Icons.Filled.Person, "Profile", selectedDestination == "Profile", { onDestinationSelected("Profile") }, Modifier.weight(1f))
         }
     }
 }

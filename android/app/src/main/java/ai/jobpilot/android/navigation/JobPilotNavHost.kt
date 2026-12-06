@@ -13,14 +13,23 @@ import androidx.navigation.navArgument
 import ai.jobpilot.android.data.sample.DashboardSampleData
 import ai.jobpilot.android.state.JobPilotAppState
 import ai.jobpilot.android.ui.details.JobDetailsScreen
+import ai.jobpilot.android.ui.details.JobNotFoundScreen
 import ai.jobpilot.android.ui.discover.DiscoverScreen
+import ai.jobpilot.android.ui.placeholder.PlaceholderScreen
 
 object JobPilotRoutes {
     const val DISCOVER = "discover"
-    const val JOB_DETAILS = "job/{role}"
+    const val APPLICATIONS = "applications"
+    const val PROFILE = "profile"
+    const val JOB_DETAILS = "job/{jobId}"
 
-    fun jobDetails(role: String): String = "job/${Uri.encode(role)}"
+    fun jobDetails(jobId: String): String = "job/${Uri.encode(jobId)}"
 }
+
+private const val BOTTOM_HOME = "Home"
+private const val BOTTOM_DISCOVER = "Discover"
+private const val BOTTOM_APPLICATIONS = "Applications"
+private const val BOTTOM_PROFILE = "Profile"
 
 @Composable
 fun JobPilotNavHost(
@@ -28,6 +37,23 @@ fun JobPilotNavHost(
     navController: NavHostController = rememberNavController(),
     appState: JobPilotAppState = remember { JobPilotAppState() },
 ) {
+    val navigateToBottomDestination: (String) -> Unit = { destination ->
+        when (destination) {
+            BOTTOM_HOME, BOTTOM_DISCOVER -> navController.navigate(JobPilotRoutes.DISCOVER) {
+                popUpTo(JobPilotRoutes.DISCOVER) { inclusive = false }
+                launchSingleTop = true
+            }
+
+            BOTTOM_APPLICATIONS -> navController.navigate(JobPilotRoutes.APPLICATIONS) {
+                launchSingleTop = true
+            }
+
+            BOTTOM_PROFILE -> navController.navigate(JobPilotRoutes.PROFILE) {
+                launchSingleTop = true
+            }
+        }
+    }
+
     NavHost(
         navController = navController,
         startDestination = JobPilotRoutes.DISCOVER,
@@ -36,25 +62,47 @@ fun JobPilotNavHost(
         composable(JobPilotRoutes.DISCOVER) {
             DiscoverScreen(
                 usePreviewFrame = false,
-                savedJobIds = appState.savedRoles(),
+                savedJobIds = appState.savedJobIds(),
                 onToggleSaved = appState::toggleSaved,
-                onJobClick = { role -> navController.navigate(JobPilotRoutes.jobDetails(role)) },
+                onJobClick = { jobId -> navController.navigate(JobPilotRoutes.jobDetails(jobId)) },
+                selectedDestination = BOTTOM_DISCOVER,
+                onDestinationSelected = navigateToBottomDestination,
+            )
+        }
+        composable(JobPilotRoutes.APPLICATIONS) {
+            PlaceholderScreen(
+                title = "Applications",
+                selectedDestination = BOTTOM_APPLICATIONS,
+                onDestinationSelected = navigateToBottomDestination,
+            )
+        }
+        composable(JobPilotRoutes.PROFILE) {
+            PlaceholderScreen(
+                title = "Profile",
+                selectedDestination = BOTTOM_PROFILE,
+                onDestinationSelected = navigateToBottomDestination,
             )
         }
         composable(
             route = JobPilotRoutes.JOB_DETAILS,
-            arguments = listOf(navArgument("role") { type = NavType.StringType }),
+            arguments = listOf(navArgument("jobId") { type = NavType.StringType }),
         ) { entry ->
-            val role = entry.arguments?.getString("role").orEmpty()
-            val job = DashboardSampleData.opportunities.firstOrNull { it.role == role }
-                ?: DashboardSampleData.opportunities.first()
-            JobDetailsScreen(
-                job = job,
-                usePreviewFrame = false,
-                saved = appState.isSaved(job.role),
-                onToggleSaved = { appState.toggleSaved(job.role) },
-                onBack = { navController.popBackStack() },
-            )
+            val jobId = entry.arguments?.getString("jobId").orEmpty()
+            val job = DashboardSampleData.byId(jobId)
+            if (job == null) {
+                JobNotFoundScreen(
+                    jobId = jobId,
+                    onBack = { navController.popBackStack() },
+                )
+            } else {
+                JobDetailsScreen(
+                    job = job,
+                    usePreviewFrame = false,
+                    saved = appState.isSaved(job.id),
+                    onToggleSaved = { appState.toggleSaved(job.id) },
+                    onBack = { navController.popBackStack() },
+                )
+            }
         }
     }
 }
