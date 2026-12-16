@@ -32,3 +32,17 @@ Recommendation: version the durable Markdown records; keep hook/tool state local
 
 ## Environment
 Use `npm.cmd` (PowerShell `.ps1` shim blocked) and `-ExecutionPolicy Bypass` for PowerShell helper scripts. Never print or commit environment variable values, tokens, private keys or credentials. Never deploy to production or modify production infrastructure without explicit authorization.
+
+## Permanent release workflow (JobPilot AI)
+- Canonical Production Branch: `main`. The Vercel project `jobpilot-ai` must use `main` as its Production Branch; leave unchanged if already `main`.
+- Completed, tested changes that reach `main` automatically deploy to the Production domain (`https://jobpilot-ai-sand.vercel.app/`) through the Vercel Git integration; previews are also available.
+- Release steps: inspect Git state, implement, run relevant tests/typecheck/lint/build, review full diff, stage only verified intended files, integrate via permitted release process, wait for Vercel Production deployment, verify READY state and Production target, compare Production SHA with new `main` SHA, verify production domain and representative route, report actual evidence.
+- A Preview deployment, local build, or green CI result is not proof of a Production release.
+- Do not bypass branch protection; do not merge without explicit authorization; retain review gates for database migrations, account deletion, authentication and worker infrastructure.
+
+## Android release workflow (JP-039)
+- The Android app is a Trusted Web Activity for the production website origin; the website remains authoritative for auth/data/navigation.
+- Signed release APK and certificate are owner-provided (permanently stored outside repo); release fingerprint/SHA are pinned in release artifact and Asset Links metadata.
+- GitHub Releases is the preferred stable APK host; `public/downloads/android-release.json` points to the verified external URL when configured.
+- Website release CTA is only shown for a verified release manifest and verified destination; local APK checksum fallback is used only for self-hosted/local use.
+- Android releases are not live until: release APK created/verified, Asset Links served, GitHub Release created, source committed/pushed, website deployed, and final production checks pass.

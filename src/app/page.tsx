@@ -10,7 +10,7 @@ const navLinks = [
   { label: "Product", href: "#product" },
   { label: "How it works", href: "#how-it-works" },
   { label: "Features", href: "#capabilities" },
-  { label: "Android app", href: "/download/android" },
+  { label: "Download for Android", href: "/download/android" },
   { label: "Privacy", href: "#privacy" },
 ];
 
@@ -317,6 +317,7 @@ export default function LandingPage() {
           <nav className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted-foreground" aria-label="Footer">
             <a href="/login" className="transition-colors hover:text-foreground">Sign in</a>
             <a href="/register" className="transition-colors hover:text-foreground">Get started</a>
+            <a href="/download/android" className="transition-colors hover:text-foreground">Download for Android</a>
             <a href="/privacy" className="transition-colors hover:text-foreground">Privacy policy</a>
             <a href="/terms" className="transition-colors hover:text-foreground">Terms</a>
           </nav>
