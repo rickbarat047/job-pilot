@@ -137,7 +137,7 @@ if ($Publish) {
     if ($null -ne $tagCommit) {
       throw "Tag $tag exists at $tagCommit but no GitHub Release was found for it. Refusing to guess; resolve manually."
     }
-    & gh release create $tag $apkPath --repo $RepoSlug --target $sourceCommit --title "JobPilot Android $($release.versionName)" --notes "Release-signed TWA APK. Verify signer SHA-256: $($release.signerSha256)"
+    & gh release create $tag $apkPath --repo $RepoSlug --target $sourceCommit --title "JobPilot Android $($release.versionName)" --notes "Release-signed Android APK. Verify signer SHA-256: $($release.signerSha256)"
     if ($LASTEXITCODE -ne 0) { throw "gh release create failed." }
     Write-Host "Created GitHub Release $tag targeting $sourceCommit."
   } else {
