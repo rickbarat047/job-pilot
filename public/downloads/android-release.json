@@ -1,14 +1,14 @@
 {
-  "status": "ready",
-  "packageId": "ai.jobpilot.android",
-  "fileName": "jobpilot-android-3.apk",
-  "versionName": "1.2.0",
-  "versionCode": 3,
-  "minSdk": 24,
-  "targetSdk": 36,
-  "sizeBytes": 1813753,
-  "sha256": "2a6f79c9b038b04b5d301e53a35d3933a67a5aa3bf10c91f62efc09927ab7642",
-  "signerSha256": "28653b4dd4865ceeb370caeb76bab1870cc3c7a6b148daed1f87d52bba10541e",
-  "createdAtUtc": "2026-12-16T08:33:23.925Z",
-  "downloadUrl": "https://github.com/rickbarat047/job-pilot/releases/download/android-v3/jobpilot-android-3.apk"
+    "downloadUrl":  "https://github.com/rickbarat047/job-pilot/releases/download/android-v4/jobpilot-android-4.apk",
+    "signerSha256":  "28653b4dd4865ceeb370caeb76bab1870cc3c7a6b148daed1f87d52bba10541e",
+    "fileName":  "jobpilot-android-4.apk",
+    "targetSdk":  36,
+    "packageId":  "ai.jobpilot.android",
+    "versionCode":  4,
+    "sha256":  "f58e0a99e19ae79c5f53fbe0450ffc0cc62921e3474bd7ab2251eafc09817b0a",
+    "minSdk":  24,
+    "versionName":  "1.3.0",
+    "status":  "ready",
+    "createdAtUtc":  "2026-12-17T16:09:53.229Z",
+    "sizeBytes":  1814073
 }
