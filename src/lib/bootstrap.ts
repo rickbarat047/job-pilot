@@ -1,4 +1,4 @@
-import { get, run, all, nowIso } from "./db";
+import { get, run, all, nowIso, getProvider } from "./db";
 import { COMPANY_REGISTRY } from "./companies/registry";
 import { SOURCE_ADAPTERS } from "./sources";
 
@@ -65,6 +65,23 @@ export async function bootstrapDatabase(): Promise<void> {
       } else {
         console.warn(`Could not add column ${col}:`, err);
       }
+    }
+  }
+  // Migrate users to add email_verified_at (idempotent; migration 0006 is
+  // authoritative on Postgres, this covers existing local SQLite databases
+  // whose users table predates the column in schema.ts). The grandfather
+  // backfill runs only when the column was newly added, mirroring the
+  // one-time migration backfill: users who register later start unverified
+  // (NULL) and must not be swept up by a later bootstrap run.
+  try {
+    const columnType = getProvider() === "postgres" ? "timestamptz" : "TEXT";
+    await run(`ALTER TABLE users ADD COLUMN email_verified_at ${columnType}`);
+    await run("UPDATE users SET email_verified_at = created_at WHERE email_verified_at IS NULL");
+    console.log("Added column email_verified_at to users table");
+  } catch (err: any) {
+    const message = String(err?.message ?? "");
+    if (!message.includes("duplicate column") && !message.includes("already exists")) {
+      console.warn("Could not add column email_verified_at:", err);
     }
   }
   const meta = await get<{ key: string }>("SELECT key FROM app_meta WHERE key = 'bootstrapped'");

@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS users (
   updated_at TEXT NOT NULL,
   deleted_at TEXT,
   last_login_at TEXT,
-  login_count INTEGER DEFAULT 0
+  login_count INTEGER DEFAULT 0,
+  email_verified_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -534,6 +535,17 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   created_at TEXT NOT NULL,
   UNIQUE(user_id, endpoint)
 );
+
+CREATE TABLE IF NOT EXISTS auth_tokens (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose TEXT NOT NULL CHECK (purpose IN ('password_reset', 'email_verify')),
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_auth_tokens_user_purpose ON auth_tokens(user_id, purpose);
 `;
 
 export const LOCAL_SCHEMA_VERSION = 1;

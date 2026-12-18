@@ -71,8 +71,11 @@ Add these in Vercel → Project → Settings → Environment Variables → **Pro
 | `NODE_ENV` | `production` | |
 | `APP_URL` | `https://your-app.vercel.app` | Update after first deploy |
 | `DATABASE_URL` | Supabase session pooler URL (port 5432) | **Required** |
-| `UPSTASH_REDIS_REST_URL` | Upstash Redis REST URL | **Required in production** for distributed rate limiting |
-| `UPSTASH_REDIS_REST_TOKEN` | Upstash Redis REST token | **Required in production**, server-only secret |
+| `UPSTASH_REDIS_REST_KV_REST_API_URL` | Upstash Redis REST URL | **Required in production** for distributed rate limiting |
+| `UPSTASH_REDIS_REST_KV_REST_API_TOKEN` | Upstash Redis REST token | **Required in production**, server-only secret |
+| `TRUST_PROXY_HEADERS` | `1` on Vercel (trusted proxy overwrites forwarding headers) | Without it, per-IP rate limits share one global bucket |
+| `RESEND_API_KEY` | Resend API key | **Required** for password-reset/system email; server-only secret |
+| `EMAIL_FROM` | `JobPilot AI <noreply@jobpilot.ai>` | Sender must be on a Resend-verified domain (SPF/DKIM) |
 | `DATABASE_SSL` | `true` | |
 | `SUPABASE_URL` | `https://[ref].supabase.co` | |
 | `SUPABASE_SERVICE_ROLE_KEY` | Service role key from Supabase | **Secret** |
