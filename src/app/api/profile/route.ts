@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireApiUser } from "@/lib/auth";
+import { AuthError, EMAIL_NOT_VERIFIED_CODE, requireApiUser, requireVerifiedUser } from "@/lib/auth";
 import { getProfile, saveProfile } from "@/lib/repositories";
 import { parseCv } from "@/lib/documents/parse";
 import { validateCvUpload } from "@/lib/documents/upload-validation";
@@ -17,6 +17,9 @@ export async function GET() {
 
 export async function PUT(request: Request) {
   try {
+    // Deliberately ungated: manual profile edits (no file) are part of
+    // onboarding an unverified user may complete. Only CV upload (POST
+    // below), which stores/processes a document, requires verification.
     const user = await requireApiUser();
     const body = await request.json();
     const profile = await saveProfile(user.id, body);
@@ -28,7 +31,7 @@ export async function PUT(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const user = await requireApiUser();
+    const user = requireVerifiedUser(await requireApiUser());
     const formData = await request.formData();
     const file = formData.get("file");
     if (!(file instanceof File)) {
@@ -65,7 +68,10 @@ export async function POST(request: Request) {
       console.error("[profile-upload] processing failed", error instanceof Error ? error.name : "unknown");
       return NextResponse.json({ error: "Unable to process the uploaded CV." }, { status: 400 });
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof AuthError && error.code === EMAIL_NOT_VERIFIED_CODE) {
+      return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
+    }
     return NextResponse.json({ error: "Unable to upload CV." }, { status: 400 });
   }
 }

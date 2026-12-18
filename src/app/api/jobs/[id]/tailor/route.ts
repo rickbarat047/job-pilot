@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireApiUser } from "@/lib/auth";
+import { AuthError, EMAIL_NOT_VERIFIED_CODE, requireApiUser, requireVerifiedUser } from "@/lib/auth";
 import { getJobDetailForUser, getProfile, getPreferences, getPermissionsForUser, getJobById, createNotification } from "@/lib/repositories";
 import { tailorApplication } from "@/lib/ai/tailor";
 import { generateResumeDocuments, generateCoverLetterDocuments } from "@/lib/documents/generate";
@@ -19,7 +19,7 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
       const message = rate.unavailable ? "Rate limiting is unavailable. Try again later." : "Too many requests. Try again later.";
       return NextResponse.json({ error: message }, { status });
     }
-    const user = await requireApiUser();
+    const user = requireVerifiedUser(await requireApiUser());
     const { id: jobId } = await context.params;
     const permissions = await getPermissionsForUser(user.id);
     assertPermission(permissions, "generate_resume");
@@ -96,6 +96,9 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
 
     return NextResponse.json({ applicationId, provider: tailored.provider, customizationNotes: tailored.customizationNotes });
   } catch (error) {
+    if (error instanceof AuthError && error.code === EMAIL_NOT_VERIFIED_CODE) {
+      return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
+    }
     return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to tailor application." }, { status: 400 });
   }
 }
