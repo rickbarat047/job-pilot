@@ -20,6 +20,15 @@ const nextConfig: NextConfig = {
           { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
         ],
       },
+      // Token landing pages (Slice C): the single-use token is in the URL,
+      // so never send it as a referrer and never cache the page.
+      ...["/reset-password", "/verify-email"].map((source) => ({
+        source,
+        headers: [
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Cache-Control", value: "no-store" },
+        ],
+      })),
     ];
   },
 };

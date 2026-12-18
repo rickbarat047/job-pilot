@@ -6,6 +6,7 @@ import { MobileNav } from "@/components/mobile-nav";
 import { getDb } from "@/lib/db";
 import { ensureBootstrap } from "@/lib/bootstrap";
 import { get } from "@/lib/db";
+import { VerifyEmailBanner } from "@/components/verify-email-banner";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await getSessionUser();
@@ -26,6 +27,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <div className="flex w-full min-w-0 flex-1 flex-col">
         <Topbar name={user.name} email={user.email} />
         <main className="flex-1 px-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] pt-5 md:px-6 md:pb-6 md:pt-6 lg:px-8">
+          <VerifyEmailBanner emailVerified={user.emailVerified} email={user.email} className="mb-5" />
           {children}
         </main>
       </div>

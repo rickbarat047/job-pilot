@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { gatedActionError } from "@/lib/auth-pages";
 
 export function ApplicationActions({ id, state, method }: { id: string; state: string; method: string }) {
   const router = useRouter();
@@ -30,8 +31,9 @@ export function ApplicationActions({ id, state, method }: { id: string; state: s
     const data = await response.json().catch(() => ({}));
     setLoading("");
     if (!response.ok) {
-      setMessage(data.error || "Action failed.");
-      toast.error(data.error || "Action failed.");
+      const message = gatedActionError(data, "Action failed.");
+      setMessage(message);
+      toast.error(message);
       return;
     }
     if (data.requiresManual && data.applicationUrl) {

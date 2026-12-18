@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { gatedActionError } from "@/lib/auth-pages";
 
 export function TailorButton({ jobId }: { jobId: string }) {
   const router = useRouter();
@@ -14,7 +15,7 @@ export function TailorButton({ jobId }: { jobId: string }) {
     const data = await response.json().catch(() => ({}));
     setLoading(false);
     if (!response.ok) {
-      setError(data.error || "Unable to tailor.");
+      setError(gatedActionError(data, "Unable to tailor."));
       return;
     }
     router.push(`/applications/${data.applicationId}`);
@@ -23,7 +24,7 @@ export function TailorButton({ jobId }: { jobId: string }) {
   return (
     <div>
       <Button className="w-full" onClick={run} disabled={loading}>{loading ? "Tailoring…" : "Tailor application"}</Button>
-      {error ? <p className="mt-2 text-xs text-destructive">{error}</p> : null}
+      {error ? <p role="alert" className="mt-2 text-xs text-destructive">{error}</p> : null}
     </div>
   );
 }

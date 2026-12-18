@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/form-controls";
 import { Label } from "@/components/ui/form-controls";
 import { Badge } from "@/components/ui/badge";
 import { FileText, Sparkles, Upload } from "lucide-react";
+import { gatedActionError } from "@/lib/auth-pages";
 
 export default function ProfilePage() {
   const [profile, setProfile] = useState<Record<string, unknown>>({});
@@ -45,7 +46,7 @@ export default function ProfilePage() {
     const response = await fetch("/api/profile", { method: "POST", body: formData });
     const data = await response.json();
     setUploading(false);
-    if (response.ok) { setProfile(data.profile); setMessage("CV parsed and profile updated."); } else setMessage(data.error || "Unable to parse CV.");
+    if (response.ok) { setProfile(data.profile); setMessage("CV parsed and profile updated."); } else setMessage(gatedActionError(data, "Unable to parse CV."));
   }
 
   async function analyze() {
