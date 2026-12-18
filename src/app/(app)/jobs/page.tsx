@@ -9,6 +9,7 @@ import { Input, Select } from "@/components/ui/form-controls";
 import { EmptyState } from "@/components/empty-state";
 import { JobCard } from "@/components/ui/job-card";
 import { cn } from "@/lib/utils";
+import { gatedActionError } from "@/lib/auth-pages";
 
 interface JobItem {
   job: { id: string; title: string; companyName: string; location: string; remoteStatus: string; employmentType: string; salaryText?: string | null; source: string };
@@ -38,6 +39,7 @@ export default function JobsPage() {
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [discoveryError, setDiscoveryError] = useState("");
 
   function toggleCompare(id: string) {
     setCompareIds((prev) => {
@@ -90,7 +92,20 @@ export default function JobsPage() {
 
   async function runDiscovery() {
     setLoading(true);
-    await fetch("/api/discovery/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) });
+    setDiscoveryError("");
+    try {
+      const response = await fetch("/api/discovery/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setDiscoveryError(gatedActionError(data, "Unable to run discovery. Please try again."));
+        setLoading(false);
+        return;
+      }
+    } catch {
+      setDiscoveryError("Unable to run discovery. Please check your connection and try again.");
+      setLoading(false);
+      return;
+    }
     await load();
   }
 
@@ -115,6 +130,9 @@ export default function JobsPage() {
           {loading ? "Working…" : "Run discovery"}
         </Button>
       </div>
+      {discoveryError ? (
+        <p role="alert" className="rounded-xl border border-destructive/25 bg-destructive/5 px-3 py-2.5 text-sm text-destructive">{discoveryError}</p>
+      ) : null}
 
       <Card className="sticky top-14 z-20 -mx-4 rounded-none border-x-0 bg-background/95 shadow-none backdrop-blur-xl md:static md:mx-0 md:rounded-2xl md:border-x md:bg-card md:shadow-sm">
         <CardContent className="p-3 sm:p-4">

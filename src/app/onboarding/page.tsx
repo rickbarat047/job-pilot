@@ -9,6 +9,8 @@ import { Label } from "@/components/ui/form-controls";
 import { Select } from "@/components/ui/form-controls";
 import { Checkbox } from "@/components/ui/misc";
 import { Progress } from "@/components/ui/misc";
+import { VerifyEmailBanner } from "@/components/verify-email-banner";
+import { gatedActionError } from "@/lib/auth-pages";
 
 const STEPS = ["Upload CV", "Career profile", "Preferences", "Flexibility", "Permissions"];
 
@@ -44,7 +46,7 @@ export default function OnboardingPage() {
     const data = await response.json();
     setLoading(false);
     if (!response.ok) {
-      setMessage(data.error || "Unable to parse CV.");
+      setMessage(gatedActionError(data, "Unable to parse CV."));
       return;
     }
     setProfile(data.profile);
@@ -89,6 +91,7 @@ export default function OnboardingPage() {
 
   return (
     <main className="mx-auto min-h-dvh max-w-3xl px-4 py-8">
+      <VerifyEmailBanner className="mb-6" />
       <div className="mb-6">
         <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">Set up JobPilot</h1>
         <p className="text-muted-foreground">Step {step + 1} of {STEPS.length}: {STEPS[step]}</p>
