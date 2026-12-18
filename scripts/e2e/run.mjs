@@ -4,7 +4,7 @@
 // No production data, credentials, AI provider or email service is contacted.
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -97,11 +97,47 @@ async function waitForWorker() {
   throw new Error("Worker did not come online");
 }
 
+// Test-harness only: the CI workflow applies migrations 0001 + 0003 to the
+// disposable database, but Slice A/B code also needs migration 0006
+// (users.email_verified_at + auth_tokens). Apply 0006 here, against the
+// harness's own localhost disposable database (DATABASE_URL above is built
+// with a hardcoded 127.0.0.1 host), so no workflow change is needed. This
+// never runs against production. Guarded for idempotency: if the column and
+// table already exist the migration file is not re-applied, so its
+// grandfather backfill can never sweep up unverified users on a re-run.
+async function ensureAuthSchema(pool) {
+  const { rows } = await pool.query(
+    `SELECT
+       EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = 'public' AND table_name = 'users'
+                 AND column_name = 'email_verified_at') AS has_column,
+       EXISTS (SELECT 1 FROM information_schema.tables
+               WHERE table_schema = 'public' AND table_name = 'auth_tokens') AS has_table`,
+  );
+  if (rows[0].has_column && rows[0].has_table) {
+    console.log("Migration 0006 already applied to e2e database; skipping");
+    return;
+  }
+  // 0006 revokes privileges from Supabase's anon/authenticated roles, which
+  // plain Postgres does not have; create them if absent (as the RLS probe does).
+  await pool.query(
+    `DO $$ BEGIN CREATE ROLE anon NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+     DO $$ BEGIN CREATE ROLE authenticated NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;`,
+  );
+  const migration = readFileSync(
+    join(repoRoot, "supabase", "migrations", "0006_auth_tokens_email_verification.sql"),
+    "utf8",
+  );
+  await pool.query(migration);
+  console.log("Applied migration 0006 to e2e database");
+}
+
 async function main() {
   console.log("JP-016 E2E — isolated discovery-to-application verification\n");
 
   const pg = await import("pg");
   const pool = new pg.Pool({ connectionString: DATABASE_URL, ssl: false, max: 2 });
+  await ensureAuthSchema(pool);
   await pool.query("TRUNCATE TABLE users, jobs, automation_runs, worker_status CASCADE");
 
   start("stub", process.execPath, ["scripts/e2e/stub-server.mjs"], {
@@ -157,6 +193,19 @@ async function main() {
   const userId = registration.json?.user?.id;
   check("session cookie captured", Boolean(cookie));
   check("user id returned", Boolean(userId));
+  check("new user starts unverified", registration.json?.user?.emailVerified === false);
+
+  // Email verification gating (Slice B): a fresh unverified user must be
+  // blocked from gated routes, then verified directly in the disposable
+  // test database (the harness already seeds permissions/profile this way;
+  // no production bypass is involved) so the journey can proceed.
+  const gatedDiscovery = await api("POST", "/api/discovery/run", { sourceKeys: ["fixture"], rescore: false }, { cookie });
+  check(
+    "unverified user blocked from discovery",
+    gatedDiscovery.status === 403 && gatedDiscovery.json?.code === "EMAIL_NOT_VERIFIED",
+    `${gatedDiscovery.status} ${gatedDiscovery.text.slice(0, 200)}`,
+  );
+  await pool.query(`UPDATE users SET email_verified_at = now() WHERE id = $1`, [userId]);
 
   await pool.query(
     `INSERT INTO user_permissions
