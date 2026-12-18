@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { requireApiUser } from "@/lib/auth";
+import { AuthError, EMAIL_NOT_VERIFIED_CODE, requireApiUser, requireVerifiedUser } from "@/lib/auth";
 import { getApplicationDetail, getPermissionsForUser } from "@/lib/repositories";
 import { assertPermission, canTransition } from "@/lib/permissions";
 import { approveApplication } from "@/lib/submission";
 
 export async function POST(_request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const user = await requireApiUser();
+    const user = requireVerifiedUser(await requireApiUser());
     const { id } = await context.params;
     const permissions = await getPermissionsForUser(user.id);
     assertPermission(permissions, "submit_application");
@@ -22,6 +22,9 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
     }
     return NextResponse.json({ ok: true, state: "Approved" });
   } catch (error) {
+    if (error instanceof AuthError && error.code === EMAIL_NOT_VERIFIED_CODE) {
+      return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
+    }
     return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to approve." }, { status: 400 });
   }
 }

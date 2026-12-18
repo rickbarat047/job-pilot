@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireApiUser } from "@/lib/auth";
+import { AuthError, EMAIL_NOT_VERIFIED_CODE, requireApiUser, requireVerifiedUser } from "@/lib/auth";
 import { getApplicationDetail, getPermissionsForUser } from "@/lib/repositories";
 import { assertPermission } from "@/lib/permissions";
 import { newId, nowIso, run } from "@/lib/db";
@@ -28,7 +28,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       const message = rate.unavailable ? "Rate limiting is unavailable. Try again later." : "Too many requests. Try again later.";
       return NextResponse.json({ error: message }, { status });
     }
-    const user = await requireApiUser();
+    const user = requireVerifiedUser(await requireApiUser());
     const { id } = await context.params;
     const body = await request.json().catch(() => ({}));
     const detail = await getApplicationDetail(user.id, id);
@@ -119,6 +119,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     await run("INSERT INTO application_events (id, application_id, user_id, event_type, from_state, to_state, detail, created_at) VALUES (?, ?, ?, 'application.opened_for_manual_submission', 'Approved', 'Approved', ?, ?)", [newId("evt"), id, user.id, JSON.stringify({ applicationUrl: detail.job.applicationUrl }), now]);
     return NextResponse.json({ ok: true, state: "Approved", method: "external", requiresManual: true, applicationUrl: detail.job.applicationUrl });
   } catch (error) {
+    if (error instanceof AuthError && error.code === EMAIL_NOT_VERIFIED_CODE) {
+      return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
+    }
     return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to submit." }, { status: 400 });
   }
 }

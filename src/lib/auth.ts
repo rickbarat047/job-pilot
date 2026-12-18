@@ -11,14 +11,22 @@ export interface SessionUser {
   email: string;
   name: string;
   createdAt: string;
+  /** True once the account email is verified (Slice B). Existing users were
+   * grandfathered as verified by migration 0006 / bootstrap backfill. */
+  emailVerified: boolean;
 }
+
+/** Machine-readable code returned with 403s from requireVerifiedUser. */
+export const EMAIL_NOT_VERIFIED_CODE = "EMAIL_NOT_VERIFIED";
 
 export class AuthError extends Error {
   status: number;
-  constructor(message: string, status = 401) {
+  code?: string;
+  constructor(message: string, status = 401, code?: string) {
     super(message);
     this.name = "AuthError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -52,6 +60,9 @@ export async function createUser(input: { email: string; password: string; name:
   const id = newId("usr");
   const now = nowIso();
   const passwordHash = await hashPassword(input.password);
+  // email_verified_at is deliberately left NULL: new registrations start
+  // unverified until they confirm via the emailed link (Slice B). Only the
+  // migration/bootstrap backfill grandfathers pre-existing accounts.
   await run("INSERT INTO users (id, email, password_hash, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)", [id, email, passwordHash, name, now, now]);
   await run("INSERT INTO candidate_profiles (user_id, full_name, email, country, created_at, updated_at) VALUES (?, ?, ?, 'India', ?, ?)", [id, name, email, now, now]);
   await run("INSERT INTO candidate_preferences (user_id, target_roles, experience_levels, employment_types, work_modes, preferred_locations, all_india, remote_india, international_remote, min_salary_lpa, salary_flexible, unpaid_internship, paid_internship, industries, flexibility, match_weights, updated_at) VALUES (?, '[]', '[\"Fresher\",\"Entry-level\"]', '[\"Full-time\",\"Internship\",\"Graduate trainee\"]', '[\"On-site\",\"Hybrid\",\"Remote\"]', '[]', 1, 1, 0, NULL, 1, 0, 1, '[]', '{\"anyIndustry\":true,\"anyRole\":true,\"willingToLearn\":true,\"willingToRelocate\":false,\"willingToRemote\":true,\"entryLevel\":true,\"startups\":true,\"nonCore\":true}', '{}', ?)", [id, now]);
@@ -60,7 +71,7 @@ export async function createUser(input: { email: string; password: string; name:
   await run("INSERT INTO notification_preferences (user_id, email_enabled, daily_digest, application_updates, interview_reminders, frequency, updated_at) VALUES (?, 0, 1, 1, 1, 'daily', ?)", [id, now]);
   await run("INSERT INTO scheduled_searches (id, user_id, name, frequency, hour_local, sources, enabled, next_run_at, created_at, updated_at) VALUES (?, ?, 'Daily opportunity scan', 'daily', 8, '[]', 1, ?, ?, ?)", [newId("sch"), id, nextDailyRun(8), now, now]);
   await run("INSERT INTO audit_logs (id, user_id, action, entity, entity_id, detail, created_at) VALUES (?, ?, 'account.created', 'user', ?, '{}', ?)", [newId("aud"), id, id, now]);
-  return { id, email, name, createdAt: now };
+  return { id, email, name, createdAt: now, emailVerified: false };
 }
 
 export function nextDailyRun(hour: number, from = new Date()): string {
@@ -71,8 +82,8 @@ export function nextDailyRun(hour: number, from = new Date()): string {
 }
 
 export async function authenticate(email: string, password: string): Promise<SessionUser | null> {
-  const user = await get<{ id: string; email: string; name: string; password_hash: string; created_at: string; deleted_at: string | null }>(
-    "SELECT id, email, name, password_hash, created_at, deleted_at FROM users WHERE email = ?",
+  const user = await get<{ id: string; email: string; name: string; password_hash: string; created_at: string; deleted_at: string | null; email_verified_at: string | null }>(
+    "SELECT id, email, name, password_hash, created_at, deleted_at, email_verified_at FROM users WHERE email = ?",
     [normalizeEmail(email)],
   );
   if (!user || user.deleted_at) {
@@ -81,7 +92,7 @@ export async function authenticate(email: string, password: string): Promise<Ses
   }
   const ok = await verifyPassword(password, user.password_hash);
   if (!ok) return null;
-  return { id: user.id, email: user.email, name: user.name, createdAt: user.created_at };
+  return { id: user.id, email: user.email, name: user.name, createdAt: user.created_at, emailVerified: Boolean(user.email_verified_at) };
 }
 
 export async function createSession(userId: string): Promise<void> {
@@ -121,8 +132,8 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   const jar = await cookies();
   const token = jar.get(COOKIE_NAME)?.value;
   if (!token) return null;
-  const row = await get<{ id: string; email: string; name: string; created_at: string; expires_at: string }>(
-    `SELECT u.id, u.email, u.name, u.created_at, s.expires_at
+  const row = await get<{ id: string; email: string; name: string; created_at: string; expires_at: string; email_verified_at: string | null }>(
+    `SELECT u.id, u.email, u.name, u.created_at, u.email_verified_at, s.expires_at
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND u.deleted_at IS NULL`,
     [hashToken(token)],
@@ -132,7 +143,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     await run("DELETE FROM sessions WHERE token_hash = ?", [hashToken(token)]);
     return null;
   }
-  return { id: row.id, email: row.email, name: row.name, createdAt: row.created_at };
+  return { id: row.id, email: row.email, name: row.name, createdAt: row.created_at, emailVerified: Boolean(row.email_verified_at) };
 }
 
 export async function requireUser(): Promise<SessionUser> {
@@ -144,6 +155,23 @@ export async function requireUser(): Promise<SessionUser> {
 export async function requireApiUser(): Promise<SessionUser> {
   const user = await getSessionUser();
   if (!user) throw new AuthError("Sign in to continue.", 401);
+  return user;
+}
+
+/**
+ * Gate for actions that send things or cost money (CV upload, discovery,
+ * tailor, approve, submit): unverified users may sign in and look around,
+ * but these routes return 403 with code EMAIL_NOT_VERIFIED until the
+ * account email is confirmed. Enforced server-side here, never UI-only.
+ */
+export function requireVerifiedUser(user: SessionUser): SessionUser {
+  if (!user.emailVerified) {
+    throw new AuthError(
+      "Verify your email address to continue. Check your inbox for the verification link, or request a new one.",
+      403,
+      EMAIL_NOT_VERIFIED_CODE,
+    );
+  }
   return user;
 }
 

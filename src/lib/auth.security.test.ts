@@ -90,11 +90,13 @@ describe("auth hardening", () => {
     mocks.get.mockResolvedValue({
       id: "usr-1", email: "live@example.com", name: "Live",
       password_hash: STORED_HASH, created_at: "2026-01-01T00:00:00.000Z", deleted_at: null,
+      email_verified_at: "2026-01-01T00:00:00.000Z",
     });
     mocks.verifyPassword.mockResolvedValue(true);
 
     expect(await authenticate("live@example.com", "a-password")).toEqual({
       id: "usr-1", email: "live@example.com", name: "Live", createdAt: "2026-01-01T00:00:00.000Z",
+      emailVerified: true,
     });
     expect(mocks.verifyPassword).toHaveBeenCalledWith("a-password", STORED_HASH);
   });

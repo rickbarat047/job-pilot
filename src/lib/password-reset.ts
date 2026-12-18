@@ -90,6 +90,10 @@ export function assertPasswordResetSameOrigin(request: Request): void {
   }
 }
 
+/** Shared by the email-verification routes (Slice B), which need the same
+ * enumeration-safe same-origin behaviour. */
+export const assertAuthTokenSameOrigin = assertPasswordResetSameOrigin;
+
 /**
  * Validated base URL for reset links, built only from APP_URL -- never from
  * request Host/Origin headers (host-header poisoning would put an attacker
