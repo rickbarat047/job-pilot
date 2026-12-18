@@ -87,10 +87,15 @@ export async function getWorkerTaskPayload(taskId: string, baseUrl: string) {
   const profile = await getProfile(userId);
   const now = nowIso();
   if (detail.application.state === "Approved") {
-    await run(
-      "UPDATE applications SET state='Applying', application_method='browser', last_event_at=?, updated_at=? WHERE id=? AND user_id=?",
+    // Conditional claim: if the state moved concurrently (withdrawn, already
+    // claimed by an explicit submit), do not overwrite it or start twice.
+    const claim = await run(
+      "UPDATE applications SET state='Applying', application_method='browser', last_event_at=?, updated_at=? WHERE id=? AND user_id=? AND state='Approved'",
       [now, now, applicationId, userId],
     );
+    if (affectedRows(claim) !== 1) {
+      throw new Error("Application state changed before browser submission could start.");
+    }
     await run(
       `INSERT INTO application_events (id, application_id, user_id, event_type, from_state, to_state, detail, created_at)
        VALUES (?, ?, ?, 'application.browser_started', 'Approved', 'Applying', ?, ?)`,

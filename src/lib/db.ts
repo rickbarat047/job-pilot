@@ -5,6 +5,7 @@ import { SCHEMA_SQL } from "./schema";
 export type DbProvider = "sqlite" | "postgres";
 
 let sqliteDb: any = null;
+let sqliteTransactionQueue: Promise<unknown> = Promise.resolve();
 let pgPool: any = null;
 
 /**
@@ -26,6 +27,7 @@ export function resolveProvider(): DbProvider {
 
 function resolveDbPath(): string {
   const configured = process.env.DATABASE_PATH || "./data/jobpilot.db";
+  if (configured === ":memory:") return configured;
   return path.isAbsolute(configured) ? configured : path.resolve(process.cwd(), configured);
 }
 
@@ -285,21 +287,33 @@ export async function transaction<T>(fn: (db: DbClient) => Promise<T>): Promise<
     }
   }
 
-  const db = getSqlite();
-  db.exec("BEGIN IMMEDIATE");
-  const tx: DbClient = {
-    run: async (sql, params = []) => db.prepare(sql).run(...normalizeParams(params)),
-    get: async (sql, params = []) => db.prepare(sql).get(...normalizeParams(params)),
-    all: async (sql, params = []) => db.prepare(sql).all(...normalizeParams(params)),
+  // SQLite here is a single shared connection, so transactions must be
+  // serialised in-process: a second BEGIN IMMEDIATE on the same connection
+  // would throw instead of waiting. Queue callers so concurrent claims
+  // (e.g. duplicate submits) resolve as one winner and one clean loser.
+  const runTransaction = async (): Promise<T> => {
+    const db = getSqlite();
+    db.exec("BEGIN IMMEDIATE");
+    const tx: DbClient = {
+      run: async (sql, params = []) => db.prepare(sql).run(...normalizeParams(params)),
+      get: async (sql, params = []) => db.prepare(sql).get(...normalizeParams(params)),
+      all: async (sql, params = []) => db.prepare(sql).all(...normalizeParams(params)),
+    };
+    try {
+      const result = await fn(tx);
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
   };
-  try {
-    const result = await fn(tx);
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  const queued = sqliteTransactionQueue.then(runTransaction, runTransaction);
+  sqliteTransactionQueue = queued.then(
+    () => undefined,
+    () => undefined,
+  );
+  return queued;
 }
 
 export function getDb(): any {

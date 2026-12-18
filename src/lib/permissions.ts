@@ -134,7 +134,7 @@ export const AUTONOMY_LEVELS: { level: AutonomyLevel; name: string; description:
   { level: 1, name: "Discovery only", description: "Find and analyze jobs. Nothing is prepared or submitted." },
   { level: 2, name: "Discover + prepare", description: "Create tailored resumes, cover letters and drafts for your review." },
   { level: 3, name: "Apply with approval", description: "Prepare applications and submit only after you approve each one. Recommended." },
-  { level: 4, name: "Rule-based auto-apply", description: "Automatically apply to pre-approved categories above your score threshold. Offers and contracts still require you." },
+  { level: 4, name: "Rule-based review alerts", description: "Flag strong matches in your chosen categories for your review. Every draft still needs your explicit approval before anything is submitted." },
 ];
 
 const TRANSITIONS: Record<ApplicationState, ApplicationState[]> = {
