@@ -1,7 +1,18 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
-import { getAutomationOverview, getPermissionsForUser } from "@/lib/repositories";
-import { enqueueTask, processAutomationTasks, retryTask } from "@/lib/automation";
+import { getAutomationOverview } from "@/lib/repositories";
+import { enqueueTask, processAutomationTasks, retryTask, type AutomationTaskType } from "@/lib/automation";
+
+// Task types a user may enqueue directly. "browser-apply" is internal: it is
+// created only by the explicit submit flow after a draft has been approved,
+// never by a client asking for it.
+const USER_ENQUEUEABLE_TYPES: AutomationTaskType[] = [
+  "discovery",
+  "verify-jobs",
+  "career-page-check",
+  "daily-digest",
+  "auto-apply",
+];
 
 export async function GET() {
   try {
@@ -21,7 +32,13 @@ export async function POST(request: Request) {
       return NextResponse.json(result);
     }
     if (body.action === "enqueue") {
-      const id = await enqueueTask(user.id, body.type ?? "discovery", body.payload ?? {}, body.priority ?? 5);
+      const type = typeof body.type === "string" ? body.type : "discovery";
+      if (!USER_ENQUEUEABLE_TYPES.includes(type as AutomationTaskType)) {
+        return NextResponse.json({ error: `Task type "${type}" cannot be enqueued directly.` }, { status: 400 });
+      }
+      const payload = body.payload && typeof body.payload === "object" && !Array.isArray(body.payload) ? body.payload : {};
+      const priority = Number.isInteger(body.priority) ? Math.min(10, Math.max(1, body.priority)) : 5;
+      const id = await enqueueTask(user.id, type as AutomationTaskType, payload, priority);
       return NextResponse.json({ id });
     }
     if (body.action === "retry" && body.taskId) {

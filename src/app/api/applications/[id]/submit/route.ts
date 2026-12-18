@@ -2,12 +2,22 @@ import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
 import { getApplicationDetail, getPermissionsForUser } from "@/lib/repositories";
 import { assertPermission } from "@/lib/permissions";
-import { canTransition } from "@/lib/permissions";
-import { getDb, newId, nowIso, run, get } from "@/lib/db";
+import { newId, nowIso, run } from "@/lib/db";
 import { sendApplicationEmail } from "@/lib/email";
 import { enqueueTask, workerIsOnline } from "@/lib/automation";
-import { relativeStoragePath } from "@/lib/storage";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
+import {
+  claimApprovedApplication,
+  recordClaimedApplicationEvent,
+  transitionClaimedApplication,
+} from "@/lib/submission";
+
+function alreadySubmitting() {
+  return NextResponse.json(
+    { ok: false, error: "This application is already being submitted. Check its status before trying again.", state: "Applying" },
+    { status: 409 },
+  );
+}
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
@@ -23,6 +33,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const body = await request.json().catch(() => ({}));
     const detail = await getApplicationDetail(user.id, id);
     if (!detail) return NextResponse.json({ error: "Application not found." }, { status: 404 });
+    if (detail.application.state === "Applying") return alreadySubmitting();
     if (detail.application.state !== "Approved") return NextResponse.json({ error: "Approve the application before submitting." }, { status: 400 });
 
     const permissions = await getPermissionsForUser(user.id);
@@ -35,26 +46,50 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (method === "email") {
       assertPermission(permissions, "send_recruiter_email");
       if (!detail.email?.to) return NextResponse.json({ error: "No recruiter email is available for this application." }, { status: 400 });
+      // Demo mode never sends and never changes state; say so truthfully
+      // instead of claiming the application and then failing it.
+      if (permissions.demoMode) {
+        return NextResponse.json(
+          { ok: false, error: "Demo mode is enabled; no email was sent.", status: "simulated", state: "Approved" },
+          { status: 400 },
+        );
+      }
+      // Atomic claim BEFORE sending: only the winning request may send.
+      if (!await claimApprovedApplication(user.id, id, "email")) return alreadySubmitting();
       const attachments = detail.documents
         .filter((doc) => doc.kind === "resume" || doc.kind === "cover_letter")
         .map((doc) => ({ filename: doc.filename, path: doc.path }));
-      const result = await sendApplicationEmail({
-        userId: user.id,
-        applicationId: id,
-        to: detail.email.to,
-        subject: detail.email.subject,
-        body: detail.email.body,
-        attachments,
-        demoMode: permissions.demoMode,
-      });
+      let result;
+      try {
+        result = await sendApplicationEmail({
+          userId: user.id,
+          applicationId: id,
+          to: detail.email.to,
+          subject: detail.email.subject,
+          body: detail.email.body,
+          attachments,
+          demoMode: permissions.demoMode,
+        });
+      } catch (error) {
+        // The send itself blew up after the claim: land in the truthful,
+        // retryable failed state instead of staying stuck in Applying.
+        const message = error instanceof Error ? error.message : "Email submission failed.";
+        await transitionClaimedApplication(user.id, id, "Application Failed", "application.failed", { error: message, status: "failed" });
+        return NextResponse.json({ ok: false, error: message, status: "failed", state: "Application Failed" }, { status: 400 });
+      }
       if (result.ok) {
-        await run("UPDATE applications SET state='Applied', applied_at=?, last_event_at=?, updated_at=? WHERE id=? AND user_id=?", [now, now, now, id, user.id]);
-        await run("INSERT INTO application_events (id, application_id, user_id, event_type, from_state, to_state, detail, created_at) VALUES (?, ?, ?, 'application.submitted_email', 'Approved', 'Applied', ?, ?)", [newId("evt"), id, user.id, JSON.stringify({ messageId: result.messageId }), now]);
+        await transitionClaimedApplication(user.id, id, "Applied", "application.submitted_email", { messageId: result.messageId });
         return NextResponse.json({ ok: true, state: "Applied", method: "email" });
       }
-      await run("UPDATE applications SET state='Application Failed', last_event_at=?, updated_at=? WHERE id=? AND user_id=?", [now, now, id, user.id]);
-      await run("INSERT INTO application_events (id, application_id, user_id, event_type, from_state, to_state, detail, created_at) VALUES (?, ?, ?, 'application.failed', 'Approved', 'Application Failed', ?, ?)", [newId("evt"), id, user.id, JSON.stringify({ error: result.error, status: result.status }), now]);
-      return NextResponse.json({ ok: false, error: result.error, status: result.status }, { status: 400 });
+      if (result.status === "simulated" || result.status === "blocked") {
+        // No real attempt reached an employer (demo simulation, or email is
+        // not configured): return to Approved so the user can submit again
+        // once the blocker is removed. Never report this as success.
+        await transitionClaimedApplication(user.id, id, "Approved", "application.submission_blocked", { error: result.error, status: result.status });
+        return NextResponse.json({ ok: false, error: result.error, status: result.status, state: "Approved" }, { status: 400 });
+      }
+      await transitionClaimedApplication(user.id, id, "Application Failed", "application.failed", { error: result.error, status: result.status });
+      return NextResponse.json({ ok: false, error: result.error, status: result.status, state: "Application Failed" }, { status: 400 });
     }
 
     if (method === "browser") {
@@ -65,9 +100,18 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       if (!await workerIsOnline()) {
         return NextResponse.json({ ok: false, error: "Browser automation worker is offline. Open the official application page and complete it manually.", fallback: "manual" }, { status: 503 });
       }
-      const taskId = await enqueueTask(user.id, "browser-apply", { applicationId: id, jobId: detail.application.jobId, submit: true }, 2);
-      await run("UPDATE applications SET state='Applying', application_method='browser', last_event_at=?, updated_at=? WHERE id=? AND user_id=?", [now, now, id, user.id]);
-      await run("INSERT INTO application_events (id, application_id, user_id, event_type, from_state, to_state, detail, created_at) VALUES (?, ?, ?, 'application.browser_queued', 'Approved', 'Applying', ?, ?)", [newId("evt"), id, user.id, JSON.stringify({ taskId }), now]);
+      // Atomic claim BEFORE enqueueing: only the winning request may queue a
+      // browser submission task for this application.
+      if (!await claimApprovedApplication(user.id, id, "browser")) return alreadySubmitting();
+      let taskId: string;
+      try {
+        taskId = await enqueueTask(user.id, "browser-apply", { applicationId: id, jobId: detail.application.jobId, submit: true }, 2);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unable to queue browser submission.";
+        await transitionClaimedApplication(user.id, id, "Application Failed", "application.failed", { error: message, status: "enqueue_failed" });
+        return NextResponse.json({ ok: false, error: message, state: "Application Failed" }, { status: 503 });
+      }
+      await recordClaimedApplicationEvent(user.id, id, "application.browser_queued", { taskId });
       return NextResponse.json({ ok: true, state: "Applying", method: "browser", taskId });
     }
 
@@ -78,4 +122,3 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to submit." }, { status: 400 });
   }
 }
-

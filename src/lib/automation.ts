@@ -1,4 +1,4 @@
-import { all, get, newId, nowIso, parseJson, run } from "./db";
+import { affectedRows, all, get, newId, nowIso, parseJson, run } from "./db";
 import { runDiscovery } from "./discovery";
 import { createNotification, getPermissionsForUser } from "./repositories";
 import { evaluatePermission } from "./permissions";
@@ -37,7 +37,10 @@ export async function processAutomationTasks(userId?: string, maxTasks = 4): Pro
   for (const task of tasks) {
     const id = String(task.id);
     const uid = String(task.user_id);
-    await run("UPDATE automation_tasks SET status='running', locked_at=?, updated_at=? WHERE id=?", [nowIso(), nowIso(), id]);
+    // Atomic claim: a concurrent processor (cron + user-triggered) must not
+    // run the same queued task twice.
+    const claim = await run("UPDATE automation_tasks SET status='running', locked_at=?, updated_at=? WHERE id=? AND status='queued'", [nowIso(), nowIso(), id]);
+    if (affectedRows(claim) !== 1) continue;
     try {
       const payload = parseJson<Record<string, unknown>>(task.payload, {});
       await runTask(uid, String(task.type), payload);
@@ -88,61 +91,7 @@ async function runTask(userId: string, type: string, payload: Record<string, unk
       break;
     }
     case "auto-apply": {
-      const permissions = await getPermissionsForUser(userId);
-      if (permissions.autonomyLevel < 4) throw new Error("Auto-apply requires autonomy level 4.");
-      const minScore = permissions.autoApplyMinScore || 85;
-      const categories = new Set(permissions.autoApplyCategories.map((value) => value.toLowerCase()));
-      const rows = await all<{ job_id: string; overall_score: number; title: string; role_family: string | null }>(
-        `SELECT jm.job_id, jm.overall_score, j.title, jm.role_family FROM job_matches jm JOIN jobs j ON j.id = jm.job_id
-         WHERE jm.user_id = ? AND jm.overall_score >= ? AND jm.qualified = 1 ORDER BY jm.overall_score DESC LIMIT 5`,
-        [userId, minScore],
-      );
-      const decision = evaluatePermission(permissions, "auto_apply");
-      if (!decision.allowed) throw new Error(decision.reason);
-      if (!await workerIsOnline()) throw new Error("The browser automation worker is offline; auto-apply is paused.");
-
-      for (const row of rows) {
-        if (categories.size && row.role_family && !categories.has(String(row.role_family).toLowerCase())) continue;
-        // Auto-apply never manufactures an application or answers sensitive
-        // questions. It only submits a prepared, approved draft.
-        const application = await get<{ id: string; state: string }>(
-          "SELECT id, state FROM applications WHERE user_id = ? AND job_id = ? ORDER BY created_at DESC LIMIT 1",
-          [userId, row.job_id],
-        );
-        if (!application) continue;
-
-        if (application.state === "Draft Ready" || application.state === "Awaiting Approval") {
-          const unanswered = await get<{ c: number }>(
-            `SELECT COUNT(*) as c FROM application_questions
-             WHERE application_id = ? AND (sensitive = 1 OR requires_approval = 1)
-               AND (answer IS NULL OR answer = '')`,
-            [application.id],
-          );
-          if (Number(unanswered?.c ?? 0) > 0) {
-            await createNotification(userId, "application", "Auto-apply paused for review", `${row.title} has sensitive questions that need your answer.`, `/applications/${application.id}`);
-            continue;
-          }
-          const nowApproved = nowIso();
-          await run(
-            "UPDATE applications SET state='Approved', approval_required=0, approved_at=?, last_event_at=?, updated_at=? WHERE id=?",
-            [nowApproved, nowApproved, nowApproved, application.id],
-          );
-          await run(
-            `INSERT INTO application_events (id, application_id, user_id, event_type, from_state, to_state, detail, created_at)
-             VALUES (?, ?, ?, 'application.auto_approved', ?, 'Approved', ?, ?)`,
-            [newId("evt"), application.id, userId, application.state, JSON.stringify({ source: "auto-apply", score: row.overall_score }), nowApproved],
-          );
-        } else if (application.state !== "Approved") {
-          continue;
-        }
-
-        await enqueueTask(userId, "browser-apply", { applicationId: application.id, jobId: row.job_id, submit: true }, 3);
-        const nowQueued = nowIso();
-        await run(
-          "UPDATE applications SET state='Applying', application_method='browser', last_event_at=?, updated_at=? WHERE id=?",
-          [nowQueued, nowQueued, application.id],
-        );
-      }
+      await runAutoApplyReviewNotifications(userId);
       break;
     }
     case "browser-apply": {
@@ -152,6 +101,86 @@ async function runTask(userId: string, type: string, payload: Record<string, unk
     default:
       throw new Error(`Unknown automation task type: ${type}`);
   }
+}
+
+
+/**
+ * Level-4 "auto-apply" is review preparation only.
+ *
+ * Product rule: a tailored draft may be submitted only after the user
+ * explicitly reviews and approves that draft, and submission itself is an
+ * explicit user action. Automation therefore never approves a draft and
+ * never enqueues a browser submission — at any autonomy level, in any
+ * permission mode. Its only job here is to surface strong matches that are
+ * waiting in Pending approval so the user can review them.
+ *
+ * Guardrails:
+ *  - empty autoApplyCategories means NO categories (never "all");
+ *  - a role family must be present and listed to qualify;
+ *  - demo mode performs no automation action at all;
+ *  - approval-mode settings are honoured by construction: nothing is
+ *    approved or submitted here, whatever the mode;
+ *  - notifications are de-duplicated against unread ones for the same
+ *    application, so repeated runs do not spam the user.
+ */
+export async function runAutoApplyReviewNotifications(userId: string): Promise<{ notified: number }> {
+  const permissions = await getPermissionsForUser(userId);
+  if (permissions.autonomyLevel < 4) throw new Error("Auto-apply requires autonomy level 4.");
+  const decision = evaluatePermission(permissions, "auto_apply");
+  if (!decision.allowed) throw new Error(decision.reason);
+  if (permissions.demoMode) return { notified: 0 };
+
+  const categories = new Set(
+    permissions.autoApplyCategories.map((value) => value.trim().toLowerCase()).filter(Boolean),
+  );
+  if (categories.size === 0) return { notified: 0 };
+
+  const minScore = permissions.autoApplyMinScore || 85;
+  const rows = await all<{ job_id: string; overall_score: number; title: string; role_family: string | null }>(
+    `SELECT jm.job_id, jm.overall_score, j.title, jm.role_family FROM job_matches jm JOIN jobs j ON j.id = jm.job_id
+     WHERE jm.user_id = ? AND jm.overall_score >= ? AND jm.qualified = 1 ORDER BY jm.overall_score DESC LIMIT 5`,
+    [userId, minScore],
+  );
+
+  let notified = 0;
+  for (const row of rows) {
+    if (!row.role_family || !categories.has(String(row.role_family).toLowerCase())) continue;
+    const application = await get<{ id: string; state: string }>(
+      "SELECT id, state FROM applications WHERE user_id = ? AND job_id = ? ORDER BY created_at DESC LIMIT 1",
+      [userId, row.job_id],
+    );
+    if (!application) continue;
+    // Only drafts still awaiting the user's explicit review are surfaced.
+    // Approved applications are left for the user's explicit submit action;
+    // every other state is none of automation's business.
+    if (application.state !== "Draft Ready" && application.state !== "Awaiting Approval") continue;
+
+    const actionUrl = `/applications/${application.id}`;
+    const existing = await get<{ id: string }>(
+      "SELECT id FROM notifications WHERE user_id = ? AND action_url = ? AND read_at IS NULL LIMIT 1",
+      [userId, actionUrl],
+    );
+    if (existing) continue;
+
+    const unanswered = await get<{ c: number }>(
+      `SELECT COUNT(*) as c FROM application_questions
+       WHERE application_id = ? AND (sensitive = 1 OR requires_approval = 1)
+         AND (answer IS NULL OR answer = '')`,
+      [application.id],
+    );
+    const needsAnswers = Number(unanswered?.c ?? 0) > 0;
+    await createNotification(
+      userId,
+      "application",
+      needsAnswers ? "Draft needs your answers before approval" : "Draft ready for your review",
+      needsAnswers
+        ? `${row.title} is a strong match, but it has sensitive questions that need your answer before you can approve it.`
+        : `${row.title} is a strong match and its tailored draft is waiting in Pending approval. Review and approve it before anything is submitted.`,
+      actionUrl,
+    );
+    notified++;
+  }
+  return { notified };
 }
 
 export async function updateWorkerHeartbeat(status: "online" | "offline", meta: Record<string, unknown> = {}): Promise<void> {

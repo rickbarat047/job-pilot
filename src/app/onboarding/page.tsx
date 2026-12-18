@@ -228,7 +228,7 @@ export default function OnboardingPage() {
                 <option value="1">1 — Discovery only</option>
                 <option value="2">2 — Discover + prepare</option>
                 <option value="3">3 — Apply with approval (recommended)</option>
-                <option value="4">4 — Rule-based auto-apply</option>
+                <option value="4">4 — Rule-based review alerts (approval always required)</option>
               </Select>
             </div>
             <label className="flex items-center gap-2 text-sm"><Checkbox checked={Boolean(permissions.demoMode)} onChange={(e) => setPermissions({ ...permissions, demoMode: e.target.checked })} /> Demo mode (no real submissions or emails)</label>

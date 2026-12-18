@@ -148,7 +148,7 @@ export default function SettingsPage() {
               <option value="1">1 — Discovery only</option>
               <option value="2">2 — Discover + prepare</option>
               <option value="3">3 — Apply with approval</option>
-              <option value="4">4 — Rule-based auto-apply</option>
+              <option value="4">4 — Rule-based review alerts (approval always required)</option>
             </Select>
           </div>
           <label className="flex min-h-10 items-center gap-2 rounded-lg px-1 py-1 text-sm"><Checkbox checked={Boolean(permissions.demoMode)} onChange={(e) => setPermissions({ ...permissions, demoMode: e.target.checked })} /> Demo mode (simulate submissions, never contact employers)</label>
